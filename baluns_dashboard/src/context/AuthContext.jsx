@@ -168,6 +168,9 @@ setSession((prev) =>
         featureAccess: Array.isArray(profile.featureAccess)
           ? profile.featureAccess
           : [],
+        isReportingManager:
+          profile.isReportingManager === true ||
+          data.isReportingManager === true,
         designation: profile.designation?.name ?? "",
         team: profile.team?.name ?? "",
         phoneNumber: profile.phonenumber ?? profile.phoneNumber ?? profile.phone ?? "",

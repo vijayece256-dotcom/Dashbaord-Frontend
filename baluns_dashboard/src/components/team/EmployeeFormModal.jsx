@@ -43,7 +43,7 @@ const FEATURE_ICONS = {
   annoucements: Megaphone,
 };
 
-const getId = (item) => item?._id ?? item?.id ?? "";
+const getId = (item) => item?._id ?? item?.id ?? item?.employeeId ?? "";
 
 const getRefId = (value) => {
   if (value && typeof value === "object") {
@@ -96,6 +96,12 @@ const getLastName = (account) =>
 
 const getEmail = (account) =>
   account?.emailaddress ?? account?.email ?? "";
+
+const getPersonName = (person) =>
+  person?.name ??
+  `${person?.firstname ?? person?.firstName ?? ""} ${
+    person?.lastname ?? person?.lastName ?? ""
+  }`.trim();
 
 const getDesignationTeam = (designation) => {
   const team = designation?.team ?? designation?.teamDetails;
@@ -220,7 +226,6 @@ const samePermissions = (a, b, features) =>
 
 export default function EmployeeFormModal({
   employee,
-  employees = [],
   accounts = [],
   accountsLoading = false,
   accountsError = "",
@@ -237,6 +242,9 @@ export default function EmployeeFormModal({
   const [step, setStep] = useState(1);
 
   const [designations, setDesignations] = useState([]);
+  const [teamManagers, setTeamManagers] = useState([]);
+  const [managersLoading, setManagersLoading] = useState(false);
+  const [managersError, setManagersError] = useState("");
 
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState("");
@@ -355,6 +363,70 @@ export default function EmployeeFormModal({
     return () => controller.abort();
   }, [isAdmin]);
 
+  // Reporting managers are scoped by the selected team in the API.
+  useEffect(() => {
+    setTeamManagers([]);
+    setManagersError("");
+
+    if (!form.teamId || !token) {
+      setManagersLoading(false);
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    const fetchTeamManagers = async () => {
+      setManagersLoading(true);
+      try {
+        const params = new URLSearchParams({ teamId: form.teamId });
+        const response = await fetch(
+          `${API_BASE_URL}/v1/employee/manager?${params.toString()}`,
+          {
+            headers: {
+              Accept: "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            signal: controller.signal,
+          }
+        );
+
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(
+            result?.message || `Unable to load reporting managers (${response.status}).`
+          );
+        }
+
+        const data = result?.data?.reportingManagers ??
+          result?.data?.managers ??
+          result?.data?.employees ??
+          result?.data?.activeEmployee ??
+          result?.data ??
+          result?.reportingManagers ??
+          result?.managers ??
+          result?.employees ??
+          result;
+
+        if (!Array.isArray(data)) {
+          throw new Error("Invalid reporting manager response.");
+        }
+
+        if (!controller.signal.aborted) setTeamManagers(data);
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setTeamManagers([]);
+          setManagersError(err.message || "Unable to load reporting managers.");
+        }
+      } finally {
+        if (!controller.signal.aborted) setManagersLoading(false);
+      }
+    };
+
+    fetchTeamManagers();
+    return () => controller.abort();
+  // Changing teams invalidates the current manager selection and list.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form.teamId, token]);
+
   // ---------------------------------------
   // FORM HANDLERS
   // ---------------------------------------
@@ -363,8 +435,12 @@ export default function EmployeeFormModal({
     setForm((prev) => ({
       ...prev,
       [key]: value,
+      ...(key === "teamId" && String(value) !== String(prev.teamId)
+        ? { reportingManagerId: "" }
+        : {}),
     }));
 
+    if (key === "teamId") setTeamManagers([]);
     setError("");
   };
 
@@ -454,17 +530,12 @@ export default function EmployeeFormModal({
   );
 
   const availableManagers = useMemo(
-    () =>
-      employees.filter(
-        (person) =>
-          String(getId(person)) !== String(getId(employee)) &&
-          person.status !== "inactive" &&
-          person.isActive !== false &&
-          (person.isReportingManager === true ||
-            String(getId(person)) ===
-              String(form.reportingManagerId))
-      ),
-    [employees, employee, form.reportingManagerId]
+    () => teamManagers.filter((person) =>
+      String(getId(person)) !== String(getId(employee)) &&
+      person.status !== "inactive" &&
+      person.isActive !== false
+    ),
+    [teamManagers, employee]
   );
 
   // ---------------------------------------
@@ -611,7 +682,7 @@ export default function EmployeeFormModal({
         String(getId(project)) === String(form.projectId)
     );
 
-    const selectedManager = employees.find(
+    const selectedManager = teamManagers.find(
       (person) =>
         String(getId(person)) === String(form.reportingManagerId)
     );
@@ -707,7 +778,7 @@ export default function EmployeeFormModal({
 
       project: selectedProject?.name ?? "",
 
-      manager: selectedManager?.name ?? "",
+      manager: getPersonName(selectedManager),
 
       isActive: form.status !== "inactive",
 
@@ -1054,21 +1125,30 @@ export default function EmployeeFormModal({
                       compact
                       className="employee-form-dropdown"
                       value={form.reportingManagerId}
-                      disabled={busy}
+                      disabled={busy || !form.teamId || managersLoading || !!managersError}
                       onChange={(value) => set("reportingManagerId", value)}
                       options={[
                         {
                           id: "",
-                          title: availableManagers.length === 0
-                            ? "No reporting managers available"
+                          title: !form.teamId
+                            ? "Select team first"
+                            : managersLoading
+                            ? "Loading reporting managers..."
+                            : managersError
+                            ? "Unable to load managers"
+                            : availableManagers.length === 0
+                            ? "No reporting managers for this team"
                             : "Select manager",
                         },
                         ...availableManagers.map((person) => ({
                           id: getId(person),
-                          title: `${person.name || `${person.firstname || person.firstName || ""} ${person.lastname || person.lastName || ""}`.trim()}${person.role ? ` — ${person.role}` : ""}`,
+                          title: `${getPersonName(person)}${person.role ? ` — ${person.role}` : ""}`,
                         })),
                       ]}
                     />
+                    {managersError && (
+                      <small className="employee-manager-error">{managersError}</small>
+                    )}
                   </div>
 
                   <div className="employee-form-field">

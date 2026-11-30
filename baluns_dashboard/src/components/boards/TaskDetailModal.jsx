@@ -7,6 +7,10 @@ import {
   useState,
 } from "react";
 import { X, ImagePlus, Trash2, Pencil } from "lucide-react";
+import DeleteCommentDialog from "../common/DeleteCommentDialog.jsx";
+import { useComments } from "../common/useComments.js";
+import { TASK_COLUMNS } from "../../utils/taskApi.js";
+import { useEmployees } from "../../context/EmployeesContext.jsx";
 import { COLUMNS } from "../../data/columns.js";
 import { useProjects } from "../../context/ProjectsContext.jsx";
 import { useBoards } from "../../context/BoardsContext.jsx";
@@ -120,18 +124,45 @@ const formatDate = (iso) =>
 const initialsOf = (name) =>
   (name || "").split(" ").filter(Boolean).map((n) => n[0]).join("").slice(0, 2).toUpperCase() || "?";
 
-export default function TaskDetailModal({ task, onUpdate, onAddComment, onEditComment, onClose }) {
-  const { user: currentUser } = useAuth();
+export default function TaskDetailModal({ task, onUpdate, onAddComment, onEditComment, onDeleteComment, onClose, canEdit = true }) {
+  const { user: currentUser, isAdmin } = useAuth();
   const { projects = [] } = useProjects();
-  const { boards = [] } = useBoards();
+  const { boards = [], rememberTaskComments, updateTask } = useBoards();
+  const { employees: accountEmployees } = useEmployees();
+  const [saveError, setSaveError] = useState("");
+  const serverTask = task.isServerTask;
+  const [updatedReporterId, setUpdatedReporterId] = useState(null);
+  const canEditReporter = canEdit || (serverTask && isAdmin);
+  const canComment = Boolean(serverTask ? currentUser : onAddComment && canEdit);
+  const apiComments = useComments("task", serverTask ? task.id : null);
+  const loadedComments = apiComments.comments;
+  useEffect(() => {
+    if (loadedComments) rememberTaskComments(task.id, loadedComments);
+  }, [loadedComments, rememberTaskComments, task.id]);
+  const [commentToDelete, setCommentToDelete] = useState(null);
+  const [commentError, setCommentError] = useState("");
+  const [savingComment, setSavingComment] = useState(false);
 
 const employees = useMemo(
-  () => generateDummyEmployees(boards),
-  [boards]
+  () => serverTask ? accountEmployees.filter((employee) => employee.isActive !== false) : generateDummyEmployees(boards),
+  [accountEmployees, boards, serverTask]
 );
   const linkedProject = projects.find((p) => String(p.id) === String(task.projectId));
   const projectName = linkedProject?.name || task.project || "";
-  const boardProjects = projects.filter((p) => !task.boardId || String(p.boardId) === String(task.boardId));
+  const boardProjects = projects.filter((project) => {
+    if (!task.boardId) return true;
+    const idOf = (value) =>
+      value && typeof value === "object"
+        ? value._id ?? value.id ?? value.teamId
+        : value;
+    const teamIds = [
+      project.boardId,
+      project.teamId,
+      ...(Array.isArray(project.teamIds) ? project.teamIds : []),
+      project.assignedTeamId,
+    ].flat().map(idOf).filter(Boolean);
+    return teamIds.some((id) => String(id) === String(task.boardId));
+  });
 
   const projectOptions = [
     {
@@ -147,18 +178,12 @@ const employees = useMemo(
   ];
 
 
-  const employeeOptions = [
-    {
-      id: "",
-      title: "Unassigned",
-      color: "#a5a0a5",
-    },
-    ...employees.map((employee) => ({
-      id: String(employee.id ?? employee.empId),
-      title: `${employee.name} — ${employee.role} (${employee.empId ?? employee.id})`,
-      color: "#82143c",
-    })),
-  ];
+  const employeeOption = (employee) => ({
+    id: String(employee.id ?? employee.empId),
+    title: employee.name,
+    subtitle: employee.role,
+    color: "#82143c",
+  });
 
   const findEmployee = (value) =>
     employees.find(
@@ -188,11 +213,21 @@ const employees = useMemo(
   }
 
   const [initialHtml] = useState(() => toEditorHtml(task.description || ""));
-  const [title, setTitle] = useState(task.title);
   const [assignee, setAssignee] = useState(task.assignee || "");
   const [reporter, setReporter] = useState(task.reporter || task.createdBy || "");
   const selectedAssignee = findEmployee(assignee);
-const selectedReporter = findEmployee(reporter);
+  const selectedReporter = findEmployee(reporter);
+  const teamId = task.boardId ?? boards.find((board) => board.tasks.some((item) => item.id === task.id))?.id;
+  const teamEmployees = employees.filter((employee) => teamId && String(employee.teamId) === String(teamId));
+  const assigneeValue = serverTask ? task.employeeId : String(selectedAssignee?.id ?? selectedAssignee?.empId ?? "");
+  const teamOptions = teamEmployees.map(employeeOption);
+  const findTeamEmployee = (id) => teamEmployees.find((employee) => String(employee.id ?? employee.empId) === String(id));
+  const unassigned = { id: "", title: "Unassigned", color: "#a5a0a5", showAsChip: true };
+  const assigneeOptions = [unassigned, ...teamOptions];
+  const assigneeFallback = assigneeValue ? { title: task.assignee || assignee || "Assigned employee" } : undefined;
+  const reporterValue = serverTask ? updatedReporterId ?? task.reporterId : String(selectedReporter?.id ?? selectedReporter?.empId ?? "");
+  const reporterOptions = serverTask ? teamOptions : [unassigned, ...teamOptions];
+  const reporterFallback = { title: reporterValue ? task.reporter || reporter || "Current reporter" : "Select reporter" };
   const [comment, setComment] = useState("");
   const [editingId, setEditingId] = useState(null);
   const [editText, setEditText] = useState("");
@@ -206,25 +241,43 @@ const selectedReporter = findEmployee(reporter);
   const previewEl = useRef(null);
   const overlayDown = useRef(false);
   const updateRef = useRef(onUpdate);
-  updateRef.current = onUpdate;
+  updateRef.current = async (changes) => {
+    setSaveError("");
+    try {
+      if (onUpdate) await onUpdate(changes);
+      else await updateTask(task.boardId, task.id, changes);
+      return true;
+    } catch (error) {
+      setSaveError(error.message);
+      return false;
+    }
+  };
 
   // What is typed so far, and what is already saved
-  // const draft = useRef({ title: task.title, description: initialHtml, assignee: task.assignee || "", reporter: task.reporter || "" });
-  const draft = useRef({ title: task.title, description: initialHtml, assignee: task.assignee || "", reporter: task.reporter || task.createdBy || "" });
+  const draft = useRef({ description: initialHtml, assignee: task.assignee || "", reporter: task.reporter || task.createdBy || "" });
   const saved = useRef({ ...draft.current });
+  const pendingSave = useRef(null);
 
   const flush = () => {
     const changes = {};
-    for (const key of ["title", "description", "assignee", "reporter"]) {
+    for (const key of ["description", "assignee", "reporter"]) {
       let value = draft.current[key];
       if (key !== "description") value = value.trim();
-      if (key === "title" && !value) continue;
       if (value !== saved.current[key]) changes[key] = value;
     }
     if (Object.keys(changes).length) {
-      saved.current = { ...saved.current, ...changes };
-      updateRef.current(changes);
+      const previous = saved.current;
+      const pending = { ...previous, ...changes };
+      saved.current = pending;
+      const save = updateRef.current(changes).then((success) => {
+        if (!success && saved.current === pending) saved.current = previous;
+        if (pendingSave.current === save) pendingSave.current = null;
+        return success;
+      });
+      pendingSave.current = save;
+      return save;
     }
+    return pendingSave.current;
   };
 
   // Fill the editor once, and save anything unsaved when the popup closes
@@ -233,21 +286,21 @@ const selectedReporter = findEmployee(reporter);
     return () => flush();
   }, []);
 
-  const close = () => {
-    flush();
+  const close = async () => {
+    if (await flush() === false) return;
     onClose();
   };
 
   // Esc closes the image preview first, then the popup
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || commentToDelete) return;
       if (preview) setPreview(null);
       else close();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [preview]);
+  }, [preview, commentToDelete]);
 
   const syncDescription = () => {
     draft.current.description = editorRef.current.innerHTML;
@@ -323,10 +376,30 @@ const selectedReporter = findEmployee(reporter);
     flush();
   };
 
-  const postComment = () => {
-    const text = safeCommentHtml(comment).trim();
-    if (!text || !new DOMParser().parseFromString(text, "text/html").body.textContent.trim()) return;
-    onAddComment({ text, author: currentUser.name });
+  const submitComment = async (value, commentId) => {
+    if (!canComment || commentsBusy) return false;
+    const text = safeCommentHtml(value).trim();
+    if (!text || !new DOMParser().parseFromString(text, "text/html").body.textContent.trim()) return false;
+    setCommentError("");
+    setSavingComment(true);
+    try {
+      if (serverTask) return await apiComments.save(text, commentId);
+      if (commentId) {
+        await onEditComment(commentId, text);
+      } else {
+        await onAddComment({ text, author: currentUser.name, authorId: currentUser.id });
+      }
+      return true;
+    } catch (error) {
+      setCommentError(error.message);
+      return false;
+    } finally {
+      setSavingComment(false);
+    }
+  };
+
+  const postComment = async () => {
+    if (!await submitComment(comment)) return;
     setComment("");
     if (commentRef.current) commentRef.current.innerHTML = "";
   };
@@ -341,17 +414,26 @@ const selectedReporter = findEmployee(reporter);
     setEditText("");
   };
 
-  const saveEdit = () => {
-    const text = safeCommentHtml(editText).trim();
-    if (!text || !new DOMParser().parseFromString(text, "text/html").body.textContent.trim()) return;
-    onEditComment(editingId, text);
-    cancelEdit();
+  const saveEdit = async () => {
+    if (await submitComment(editText, editingId)) cancelEdit();
   };
 
   const startDate = task.startDate || "";
   const endDate = task.endDate || task.dueDate || "";
   const dateProblem = startDate && endDate && endDate < startDate;
-  const comments = [...(task.comments || [])].reverse();
+  const comments = serverTask ? loadedComments ?? [] : [...(task.comments ?? [])].reverse();
+  const commentsBusy = savingComment || (serverTask && (apiComments.loading || apiComments.saving));
+  const commentUnavailable = serverTask && loadedComments === null;
+  const ownsComment = (item) => serverTask ? apiComments.owns(item)
+    : item.authorId ? item.authorId === currentUser?.id : item.author === currentUser?.name;
+
+  async function removeComment() {
+    if (!commentToDelete || !ownsComment(commentToDelete) || commentsBusy) return false;
+    if (serverTask) return apiComments.remove(commentToDelete.id);
+    if (!onDeleteComment) return false;
+    await onDeleteComment(commentToDelete.id);
+    return true;
+  }
 
   return (
     <div
@@ -359,32 +441,24 @@ const selectedReporter = findEmployee(reporter);
       onMouseDown={(e) => (overlayDown.current = e.target === e.currentTarget)}
       onClick={(e) => e.target === e.currentTarget && overlayDown.current && close()}
     >
-      <div className="modal task-modal">
-        <div className="task-modal-scroll">
-          <button className="modal-close detail-close" onClick={close} aria-label="Close">
+      <div className="modal task-modal" role="dialog" aria-modal="true" aria-labelledby="task-detail-title">
+        <header className="detail-header">
+          <h2 className="detail-title" id="task-detail-title" title={task.title}>{task.title}</h2>
+          <button type="button" className="modal-close detail-close" onClick={close} aria-label="Close">
             <X size={18} />
           </button>
+        </header>
 
+        <div className="task-modal-scroll">
           <div className="detail-layout">
-            {/* ---------- Left: title, description, updates ---------- */}
             <div className="detail-main">
-              <input
-                className="detail-title"
-                value={title}
-                onChange={(e) => {
-                  setTitle(e.target.value);
-                  draft.current.title = e.target.value;
-                }}
-                onBlur={flush}
-                onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-                aria-label="Task title"
-              />
-
               <div className="detail-section-head">
                 <span className="modal-label">Description</span>
-                <button className="detail-add" onClick={() => fileRef.current.click()}>
-                  <ImagePlus size={15} /> Add image
-                </button>
+                {canEdit && !serverTask && (
+                  <button className="detail-add" onClick={() => fileRef.current.click()}>
+                    <ImagePlus size={15} /> Add image
+                  </button>
+                )}
                 <input
                   ref={fileRef}
                   type="file"
@@ -399,26 +473,32 @@ const selectedReporter = findEmployee(reporter);
               </div>
 
               <div className="detail-editor-shell">
-                <RichToolbar editorRef={editorRef} />
+                {canEdit && <RichToolbar editorRef={editorRef} />}
                 <div
                   ref={editorRef}
                   className="rich-editor"
-                  contentEditable
+                  contentEditable={canEdit}
                   suppressContentEditableWarning
-                  data-placeholder="Describe the task. Press Ctrl+V to paste a screenshot here."
+                  data-placeholder={canEdit ? (serverTask ? "Describe the task." : "Describe the task. Press Ctrl+V to paste a screenshot here.") : undefined}
                   onInput={syncDescription}
                   onBlur={flush}
-                  onPaste={onPaste}
-                  onDrop={onDropFiles}
-                  onDragOver={(e) => e.dataTransfer?.types?.includes("Files") && e.preventDefault()}
+                  onPaste={canEdit ? (event) => {
+                    if (!serverTask) return onPaste(event);
+                    event.preventDefault();
+                    document.execCommand("insertText", false, event.clipboardData.getData("text/plain"));
+                  } : undefined}
+                  onDrop={canEdit ? (serverTask ? (event) => event.preventDefault() : onDropFiles) : undefined}
+                  onDragOver={!serverTask ? (e) => e.dataTransfer?.types?.includes("Files") && e.preventDefault() : undefined}
                   onClick={onEditorClick}
                 />
               </div>
               {imageError && <p className="modal-error">{imageError}</p>}
+              {saveError && <p className="modal-error" role="alert">{saveError}</p>}
 
               <div className="detail-section">
                 <span className="modal-label">Daily updates ({comments.length})</span>
 
+                {canComment && <>
                 <CommentEditor editorRef={commentRef} value={comment} onChange={setComment}
                   placeholder="Write today's update..." onSubmit={postComment} />
                 <div className="detail-comment-actions">
@@ -426,14 +506,19 @@ const selectedReporter = findEmployee(reporter);
                   <button
                     className="modal-btn modal-btn-primary"
                     onClick={postComment}
-                    disabled={!comment.trim()}
+                    disabled={commentsBusy || commentUnavailable || !comment.trim()}
                   >
                     Post update
                   </button>
                 </div>
+                </>}
 
+                {serverTask && apiComments.loading && <p className="detail-hint" role="status">Loading updates…</p>}
+                {(commentError || apiComments.error) && <p className="modal-error" role="alert">
+                  {commentError || apiComments.error} {commentUnavailable && <button type="button" onClick={apiComments.reload}>Retry</button>}
+                </p>}
                 <ul className="detail-comments">
-                  {comments.length === 0 && <li className="detail-hint">No updates yet.</li>}
+                  {!commentUnavailable && comments.length === 0 && <li className="detail-hint">No updates yet.</li>}
                   {comments.map((c) => (
                     <li className="detail-comment" key={c.id}>
                       <span className="detail-avatar detail-avatar-lg">{initialsOf(c.author)}</span>
@@ -442,10 +527,15 @@ const selectedReporter = findEmployee(reporter);
                           <strong>{c.author}</strong>
                           <span>{formatTime(c.createdAt)}</span>
                           {c.editedAt && <span className="detail-edited">(edited)</span>}
-                          {c.author === currentUser.name && editingId !== c.id && (
-                            <button className="detail-comment-edit" onClick={() => startEdit(c)}>
-                              <Pencil size={12} /> Edit
-                            </button>
+                          {canComment && ownsComment(c) && editingId !== c.id && (
+                            <>
+                              <button type="button" className="detail-comment-edit" disabled={commentsBusy} onClick={() => startEdit(c)}>
+                                <Pencil size={12} /> Edit
+                              </button>
+                              {(serverTask || onDeleteComment) && <button type="button" className="detail-comment-edit" disabled={commentsBusy} onClick={() => setCommentToDelete(c)}>
+                                <Trash2 size={12} /> Delete
+                              </button>}
+                            </>
                           )}
                         </div>
 
@@ -460,7 +550,7 @@ const selectedReporter = findEmployee(reporter);
                               <button
                                 className="modal-btn modal-btn-primary"
                                 onClick={saveEdit}
-                                disabled={!editText.trim()}
+                                disabled={commentsBusy || !editText.trim()}
                               >
                                 Save
                               </button>
@@ -479,22 +569,27 @@ const selectedReporter = findEmployee(reporter);
             {/* ---------- Right: status and details ---------- */}
             <aside className="detail-side">
               <Dropdown
+                className="detail-status-dropdown"
+                selectedAsChips
                 value={task.status}
-                options={COLUMNS}
-                onChange={(status) => onUpdate({ status })}
+                options={serverTask ? TASK_COLUMNS : COLUMNS}
+                disabled={!canEdit}
+                onChange={(status) => updateRef.current({ status })}
               />
 
               <div className="detail-card">
                 <h4>Details</h4>
 
-                <div className="detail-row detail-project-row">
+                <div className="detail-row">
                   <span className="detail-label">Project</span>
 
                   <div className="detail-project-dropdown">
                     <Dropdown
                       compact
+                      selectedAsChips
                       value={String(task.projectId ?? "")}
-                      options={projectOptions}
+                      disabled={!canEdit}
+                      options={serverTask ? projectOptions.filter((option) => option.id) : projectOptions}
                       onChange={(id) => {
                         const project = projects.find(
                           (p) => String(p.id) === String(id)
@@ -502,7 +597,7 @@ const selectedReporter = findEmployee(reporter);
 
                         if (!project) return;
 
-                        onUpdate({
+                        updateRef.current({
                           projectId: project.id,
                           project: project.name,
                         });
@@ -512,27 +607,27 @@ const selectedReporter = findEmployee(reporter);
                 </div>
 
 
-                <div className="detail-row detail-employee-row">
+                <div className="detail-row">
                   <span className="detail-label">Assignee</span>
 
                   <div className="detail-employee-dropdown">
                     <Dropdown
                       compact
-                      value={
-                        selectedAssignee
-                          ? String(selectedAssignee.id ?? selectedAssignee.empId)
-                          : ""
-                      }
-                      options={employeeOptions}
+                      selectedAsChips
+                      value={assigneeValue}
+                      selectedOption={assigneeFallback}
+                      options={assigneeOptions}
+                      disabled={!canEdit}
                       onChange={(id) => {
-                        const employee = findEmployee(id);
+                        const employee = findTeamEmployee(id);
                         const name = employee?.name || "";
+                        if (serverTask) return updateRef.current({ employeeId: id, assignee: name });
 
                         setAssignee(name);
                         draft.current.assignee = name;
                         saved.current.assignee = name;
 
-                        onUpdate({ assignee: name });
+                        updateRef.current({ assignee: name });
                       }}
                     />
                   </div>
@@ -540,34 +635,35 @@ const selectedReporter = findEmployee(reporter);
 
 
 
-                <div className="detail-row detail-employee-row">
+                <div className="detail-row">
                   <span className="detail-label">Reporter</span>
 
                   <div className="detail-employee-dropdown">
                     <Dropdown
                       compact
-                      value={
-                        selectedReporter
-                          ? String(selectedReporter.id ?? selectedReporter.empId)
-                          : ""
-                      }
-                      options={employeeOptions}
-                      onChange={(id) => {
-                        const employee = findEmployee(id);
-                        const name = employee?.name || "";
-
+                      selectedAsChips
+                      value={reporterValue}
+                      selectedOption={reporterFallback}
+                      options={reporterOptions}
+                      disabled={!canEditReporter || (serverTask && teamEmployees.length === 0)}
+                      onChange={async (id) => {
+                        if (id === reporterValue) return;
+                        if (serverTask) {
+                          if (id && await updateRef.current({ reporterId: id }) && !onUpdate) setUpdatedReporterId(id);
+                          return;
+                        }
+                        const name = findTeamEmployee(id)?.name || "";
                         setReporter(name);
                         draft.current.reporter = name;
                         saved.current.reporter = name;
-
-                        onUpdate({ reporter: name });
+                        updateRef.current({ reporter: name });
                       }}
                     />
                   </div>
                 </div>
 
 
-                <div className="detail-row">
+                {!serverTask && <div className="detail-row">
                   <label className="detail-label" htmlFor="detail-start">Start date</label>
                   <DatePicker
                     id="detail-start"
@@ -575,9 +671,10 @@ const selectedReporter = findEmployee(reporter);
                     className="detail-date-picker"
                     ariaLabel="Task start date"
                     value={startDate}
-                    onChange={(value) => onUpdate({ startDate: value })}
+                    disabled={!canEdit}
+                    onChange={(value) => updateRef.current({ startDate: value })}
                   />
-                </div>
+                </div>}
 
                 <div className="detail-row">
                   <label className="detail-label" htmlFor="detail-end">End date</label>
@@ -587,10 +684,17 @@ const selectedReporter = findEmployee(reporter);
                     className="detail-date-picker"
                     ariaLabel="Task end date"
                     value={endDate}
+                    disabled={!canEdit}
                     min={startDate || undefined}
-                    onChange={(value) => onUpdate({ endDate: value, dueDate: value })}
+                    onChange={(value) => updateRef.current({ endDate: value, dueDate: value })}
                   />
                 </div>
+                {serverTask && <div className="detail-row">
+                  <span className="detail-label">Priority</span>
+                  <Dropdown compact disabled={!canEdit} value={task.priority}
+                    options={[{ id: "low", title: "Low" }, { id: "medium", title: "Medium" }, { id: "high", title: "High" }]}
+                    onChange={(priority) => updateRef.current({ priority })} />
+                </div>}
                 {dateProblem && <p className="detail-date-error">End date is before the start date.</p>}
 
                 <div className="detail-row">
@@ -605,6 +709,9 @@ const selectedReporter = findEmployee(reporter);
         </div>
       </div>
 
+      {commentToDelete && (
+        <DeleteCommentDialog onCancel={() => setCommentToDelete(null)} onConfirm={removeComment} error={apiComments.error} />
+      )}
       {preview && (
         <div
           className="lightbox"

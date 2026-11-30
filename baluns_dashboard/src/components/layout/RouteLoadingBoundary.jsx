@@ -12,8 +12,8 @@ function skeletonVariant(pathname) {
 }
 
 export default function RouteLoadingBoundary() {
-  const { pathname } = useLocation();
-  const [readyPath, setReadyPath] = useState(null);
+  const { pathname, state } = useLocation();
+  const [readyPath, setReadyPath] = useState(() => state?.fromLogin ? pathname : null);
 
   useEffect(() => {
     const timer = window.setTimeout(

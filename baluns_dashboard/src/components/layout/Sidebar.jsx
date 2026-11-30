@@ -90,7 +90,13 @@ export default function Sidebar() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const { boards = [], addBoard, deleteBoard } = useBoards();
+  const {
+    boards = [],
+    boardTeamsLoading,
+    boardTeamsError,
+    addBoard,
+    deleteBoard,
+  } = useBoards();
 
   const auth = useAuth();
 
@@ -106,6 +112,12 @@ export default function Sidebar() {
     auth.employee ??
     auth.profile ??
     null;
+  const isReportingManager =
+    currentUser?.isReportingManager === true ||
+    [currentUser?.role, currentUser?.userType].some(
+      (role) => normalize(role).replace(/[\s_-]/g, "") === "reportingmanager"
+    );
+  const canCreateBoard = isAdmin || isReportingManager;
 
   const [showCreate, setShowCreate] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
@@ -129,11 +141,12 @@ export default function Sidebar() {
       : menu.filter((item) => hasFeatureAccess(currentUser, item.feature));
 
   const boardViewAllowed =
-    isAdmin ||
+    canCreateBoard ||
+    boards.length > 0 ||
     hasFeatureAccess(currentUser, "boards");
 
   const handleCreate = (name) => {
-    if (!isAdmin && !hasFeatureAccess(currentUser, "boards")) {
+    if (!canCreateBoard) {
       return;
     }
 
@@ -212,7 +225,7 @@ export default function Sidebar() {
           <div className="boards-head">
             <p className="menu-label">BALUNS TASK BOARD</p>
 
-            {isAdmin && (
+            {canCreateBoard && (
               <button
                 type="button"
                 className="add-board-btn"
@@ -227,7 +240,9 @@ export default function Sidebar() {
 
           {boards.length === 0 ? (
             <p className="boards-empty">
-              No boards available.
+              {boardTeamsLoading
+                ? "Loading boards..."
+                : boardTeamsError || "No boards available."}
             </p>
           ) : (
             <nav className="nav boards-list">
@@ -243,7 +258,7 @@ export default function Sidebar() {
                     </span>
                   </NavLink>
 
-                  {isAdmin && (
+                  {isAdmin && !board.isTeamBoard && (
                     <button
                       type="button"
                       className="sidebar-board-delete"

@@ -121,16 +121,44 @@
     min-width: 0;
   }
 
-  .pf-field > .project-form-dropdown .dropdown-trigger {
+  .pf-field > .project-team-dropdown .dropdown-menu {
     width: 100%;
-    height: 42px;
-    padding: 0 13px;
-    border-color: #e9e2ea;
-    border-radius: 10px;
-    font: inherit;
-    font-weight: 400;
+    max-width: none;
   }
 
+  .pf-field > .project-team-dropdown .dropdown-trigger {
+    height: auto;
+    min-height: 42px;
+    padding-top: 7px;
+    padding-bottom: 7px;
+  }
+
+  .project-team-dropdown .dropdown-text-chips {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    white-space: normal;
+    overflow: visible;
+  }
+
+  .project-team-dropdown .dropdown-selected-chip {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    padding: 5px 9px;
+    border-radius: 7px;
+    background: #fbeaf0;
+    color: #aa4d70;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.2;
+  }
+
+  :root[data-theme="dark"] .project-team-dropdown .dropdown-selected-chip {
+    background: #443044;
+    color: #f3a0bc;
+  }
   .pf-field > .project-form-date .date-picker-trigger {
     height: 42px;
     border-color: #e9e2ea;

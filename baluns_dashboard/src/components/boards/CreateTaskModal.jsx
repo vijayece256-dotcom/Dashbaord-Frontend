@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { Search, Check, ChevronDown } from "lucide-react";
 
 import { useProjects } from "../../context/ProjectsContext.jsx";
+import { useEmployees } from "../../context/EmployeesContext.jsx";
 import { useBoards } from "../../context/BoardsContext.jsx";
 import { generateDummyEmployees } from "../../data/dummyEmployees.js";
 
@@ -27,6 +28,8 @@ export default function CreateTaskModal({
 }) {
   const { projects = [] } = useProjects();
   const { boards = [] } = useBoards();
+  const { employees: accountEmployees } = useEmployees();
+  const serverBoard = boards.some((board) => board.id === boardId && board.isTeamBoard);
 
   const [form, setForm] = useState({
     title: "",
@@ -34,10 +37,12 @@ export default function CreateTaskModal({
     projectId: "",
     priority: "medium",
     assignee: "",
+    employeeId: "",
     dueDate: "",
   });
 
   const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [employeeOpen, setEmployeeOpen] = useState(false);
   const [employeeSearch, setEmployeeSearch] = useState("");
 
@@ -71,20 +76,28 @@ export default function CreateTaskModal({
       String(value ?? "").trim().toLowerCase();
   
     return projects.filter((project) => {
-      const projectTeamId =
-        project.boardId ??
-        project.teamId ??
-        project.assignedTeamId;
-  
-      const projectTeamName =
-        project.assignedTeam ??
-        project.team ??
-        project.teamName;
-  
-      return (
-        normalize(projectTeamId) === normalize(boardId) ||
-        normalize(projectTeamName) === normalize(currentBoard.name)
+      const idOf = (value) =>
+        value && typeof value === "object"
+          ? value._id ?? value.id ?? value.teamId
+          : value;
+      const projectTeamIds = [
+        project.boardId,
+        project.teamId,
+        ...(Array.isArray(project.teamIds) ? project.teamIds : []),
+        project.assignedTeamId,
+      ].flat().map(idOf).filter(Boolean);
+      const projectTeamNames = [
+        project.assignedTeam,
+        project.teamName,
+        ...(Array.isArray(project.teamNames) ? project.teamNames : []),
+        ...(Array.isArray(project.teams) ? project.teams : []),
+        ...(typeof project.team === "string" ? project.team.split(",") : [project.team]),
+      ].flat().filter(Boolean).map((value) =>
+        typeof value === "object" ? value.teamName ?? value.name ?? "" : value
       );
+
+      return projectTeamIds.some((id) => normalize(id) === normalize(boardId)) ||
+        projectTeamNames.some((name) => normalize(name) === normalize(currentBoard.name));
     });
   }, [projects, boards, boardId]);
 
@@ -105,8 +118,8 @@ export default function CreateTaskModal({
 
   // Generate dummy employees
   const employees = useMemo(() => {
-    return generateDummyEmployees(boards);
-  }, [boards]);
+    return serverBoard ? accountEmployees.filter((employee) => employee.isActive !== false) : generateDummyEmployees(boards);
+  }, [accountEmployees, boards, serverBoard]);
 
   // Show employees from the selected board/team
   const availableEmployees = useMemo(() => {
@@ -128,7 +141,7 @@ export default function CreateTaskModal({
       const text = [
         employee.name,
         employee.role,
-        employee.empId,
+        employee.empId ?? employee.employee_code,
       ]
         .join(" ")
         .toLowerCase();
@@ -138,13 +151,14 @@ export default function CreateTaskModal({
   }, [availableEmployees, employeeSearch]);
 
   const selectedEmployee = employees.find(
-    (employee) => employee.name === form.assignee
+    (employee) => serverBoard ? employee.id === form.employeeId : employee.name === form.assignee
   );
 
   const selectEmployee = (employee) => {
     setForm((previous) => ({
       ...previous,
       assignee: employee.name,
+      employeeId: serverBoard ? employee.id : "",
     }));
 
     setEmployeeOpen(false);
@@ -160,7 +174,8 @@ export default function CreateTaskModal({
       .slice(0, 2)
       .toUpperCase();
 
-  const submit = () => {
+  const submit = async () => {
+    if (submitting) return;
     if (!form.title.trim()) {
       setError("Enter a task title.");
       return;
@@ -181,13 +196,21 @@ export default function CreateTaskModal({
       return;
     }
 
-    onCreate({
-      ...form,
-      title: form.title.trim(),
-      assignee: form.assignee.trim(),
-      projectId: selectedProject.id,
-      project: selectedProject.name,
-    });
+    setError("");
+    setSubmitting(true);
+    try {
+      await onCreate({
+        ...form,
+        title: form.title.trim(),
+        assignee: form.assignee.trim(),
+        projectId: selectedProject.id,
+        project: selectedProject.name,
+      });
+    } catch (error) {
+      setError(error.message);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -361,6 +384,7 @@ export default function CreateTaskModal({
           </div>
         </div>
 
+        {error && form.title.trim() && form.projectId && <p role="alert" className="create-task-error">{error}</p>}
         <div className="modal-actions">
           <Button
             variant="secondary"
@@ -369,8 +393,8 @@ export default function CreateTaskModal({
             Cancel
           </Button>
 
-          <Button onClick={submit}>
-            Create task
+          <Button onClick={submit} disabled={submitting}>
+            {submitting ? "Creating…" : "Create task"}
           </Button>
         </div>
       </div>

@@ -36,7 +36,6 @@ export default function UsersTab() {
     isAdmin,
     createUser,
     resetPassword,
-    setUserActive,
   } = useAuth();
   
   const [users, setUsers] = useState([]);
@@ -45,6 +44,7 @@ export default function UsersTab() {
   const [showAdd, setShowAdd] = useState(false);
   const [credentials, setCredentials] = useState(null);
   const [notice, setNotice] = useState("");
+  const [updatingUserId, setUpdatingUserId] = useState(null);
 
   const showError = (result) => setNotice(result.ok ? "" : result.error);
   useEffect(() => {
@@ -193,10 +193,50 @@ const handleCreate = async (data) => {
     }
   };
 
-  const handleToggle = (person) => {
-    const deactivating = person.active !== false;
-    if (deactivating && !window.confirm(`Deactivate ${person.name}? They will lose access.`)) return;
-    showError(setUserActive(person.id, !deactivating));
+  const handleToggle = async (person) => {
+    if (updatingUserId) return;
+
+    const nextIsActive = person.active === false;
+    if (!nextIsActive && !window.confirm(`Deactivate ${person.name}? They will lose access.`)) return;
+
+    setUpdatingUserId(person.id);
+    setNotice("");
+
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/v1/employee/${encodeURIComponent(person.id)}/status`,
+        {
+          method: "PATCH",
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ isActive: nextIsActive }),
+        }
+      );
+
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(result.message || `Unable to update account status (${response.status}).`);
+      }
+
+      const confirmedIsActive = typeof result.isActive === "boolean"
+        ? result.isActive
+        : nextIsActive;
+      setUsers((currentUsers) =>
+        currentUsers.map((userItem) =>
+          userItem.id === person.id
+            ? { ...userItem, active: confirmedIsActive }
+            : userItem
+        )
+      );
+      await fetchAccounts();
+    } catch (error) {
+      setNotice(error.message || "Unable to update account status.");
+    } finally {
+      setUpdatingUserId(null);
+    }
   };
 
   const columns = [
@@ -248,6 +288,7 @@ const handleCreate = async (data) => {
               variant="secondary"
               size="sm"
               icon={p.active === false ? UserCheck : UserX}
+              disabled={updatingUserId !== null}
               onClick={() => handleToggle(p)}
             >
               {p.active === false ? "Activate" : "Deactivate"}
@@ -260,6 +301,7 @@ const handleCreate = async (data) => {
   return (
     <>
       <Card
+        className="users-tab-card"
         title={`Users (${users.length})`}
         action={<Button icon={Plus} size="sm" onClick={() => setShowAdd(true)}>Create account</Button>}
       >

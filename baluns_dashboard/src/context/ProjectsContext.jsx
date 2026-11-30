@@ -38,11 +38,41 @@ const toDateInput = (value) => {
 };
 
 const normalizeProject = (project = {}, knownTeams = []) => {
-  const team = project.team ?? project.teamId;
-  const teamId =
-    typeof team === "object" && team !== null
-      ? team._id ?? team.id ?? ""
-      : team ?? "";
+  const teamValues = Array.isArray(project.teams)
+    ? project.teams
+    : Array.isArray(project.teamIds)
+    ? project.teamIds
+    : Array.isArray(project.teamId)
+    ? project.teamId
+    : Array.isArray(project.team)
+    ? project.team
+    : [
+        project.team && typeof project.team === "object"
+          ? project.team
+          : project.teamId ?? project.team,
+      ].filter(Boolean);
+  const teamIds = teamValues
+    .map((team) =>
+      typeof team === "object" && team !== null
+        ? team.teamId?._id ?? team.teamId ?? team._id ?? team.id ?? ""
+        : team
+    )
+    .map(String)
+    .filter(Boolean);
+  const teamNames = teamValues
+    .map((team) => {
+      if (typeof team === "object" && team !== null) {
+        const teamId = team.teamId?._id ?? team.teamId ?? team._id ?? team.id;
+        return team.teamName ?? team.name ??
+          knownTeams.find((item) => String(item._id ?? item.id) === String(teamId))?.teamName ??
+          knownTeams.find((item) => String(item._id ?? item.id) === String(teamId))?.name ??
+          "";
+      }
+      const match = knownTeams.find((item) => String(item._id ?? item.id) === String(team));
+      return match?.teamName ?? match?.name ?? "";
+    })
+    .filter(Boolean);
+  const teamId = teamIds[0] ?? "";
 
   return {
     ...project,
@@ -51,12 +81,13 @@ const normalizeProject = (project = {}, knownTeams = []) => {
     name: project.projectName ?? project.name ?? "",
     client: project.clientName ?? project.client ?? "",
     owner: project.projectOwner ?? project.owner ?? "",
-    team: typeof team === "object" && team !== null
-      ? team.teamName ?? team.name ?? ""
-      : project.teamName ?? knownTeams.find((item) =>
-          String(item._id ?? item.id) === String(team)
-        )?.teamName ?? team ?? "",
+    team: teamNames.join(", ") || project.teamName ||
+      (typeof project.team === "string" && !teamIds.includes(project.team)
+        ? project.team
+        : ""),
     teamId: String(teamId),
+    teamIds,
+    teamNames,
     startDate: toDateInput(project.startDate),
     endDate: toDateInput(project.expectedEndDate ?? project.endDate),
     status: statusFromApi[project.status] ?? "upcoming",
@@ -70,20 +101,20 @@ const normalizeProject = (project = {}, knownTeams = []) => {
   };
 };
 
-const normalizeComment = (comment = {}) => ({
-  ...comment,
-  id: String(comment._id ?? comment.id ?? ""),
-  text: comment.comments ?? comment.text ?? "",
-  by: comment.employeeDetails?.employeeName ?? comment.by ?? "",
-  at: comment.createdAt ?? comment.at ?? "",
-});
-
 const toApiPayload = (project) => ({
   projectName: String(project.name ?? project.projectName ?? "").trim(),
   clientName: String(project.client ?? project.clientName ?? "").trim(),
   projectOwner: String(project.owner ?? project.projectOwner ?? "").trim(),
   department: String(project.department ?? "").trim(),
-  teamId: String(project.teamId ?? ""),
+  // The API uses teamId for the selected team IDs.
+  // Team labels are display data and do not belong in the request payload.
+  teamId: Array.isArray(project.teamId)
+    ? project.teamId.map(String)
+    : Array.isArray(project.teamIds)
+    ? project.teamIds.map(String)
+    : project.teamId
+    ? [String(project.teamId)]
+    : [],
   startDate: project.startDate
     ? `${project.startDate}T00:00:00.000Z`
     : undefined,
@@ -192,38 +223,14 @@ export function ProjectsProvider({ children }) {
 
   const getProject = useCallback(async (id) => {
     const projectPath = `${API_PATH}/${encodeURIComponent(id)}`;
-    const [result, commentsResult] = await Promise.all([
-      request(projectPath),
-      request(`${projectPath}/comments`).catch(() => []),
-    ]);
+    const result = await request(projectPath);
     const rawProject = result?.project ?? result?.data ?? result;
-    const comments = Array.isArray(commentsResult)
-      ? commentsResult.map(normalizeComment)
-      : [];
-    const detail = {
-      ...normalizeProject(rawProject, teams),
-      comments,
-    };
+    const detail = normalizeProject(rawProject, teams);
     setProjects((items) => items.map((project) =>
       String(project.id) === String(id) ? { ...project, ...detail } : project
     ));
     return detail;
   }, [request, teams]);
-
-  const addProjectComment = useCallback(async (id, text) => {
-    const projectPath = `${API_PATH}/${encodeURIComponent(id)}`;
-    const result = await request(`${projectPath}/comments`, {
-      method: "POST",
-      body: JSON.stringify({ comments: text }),
-    });
-    const comment = normalizeComment(result?.comment ?? result?.data ?? result);
-    setProjects((items) => items.map((project) =>
-      String(project.id) === String(id)
-        ? { ...project, comments: [comment, ...(project.comments ?? [])] }
-        : project
-    ));
-    return comment;
-  }, [request]);
 
   const getProjectActivity = useCallback(async (id) => {
     const result = await request(
@@ -281,7 +288,6 @@ export function ProjectsProvider({ children }) {
       updateProject,
       deleteProject,
       getProject,
-      addProjectComment,
       getProjectActivity,
       refreshProjects,
       refreshTeams,

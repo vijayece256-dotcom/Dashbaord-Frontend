@@ -29,6 +29,34 @@
   overflow: hidden;
 }
 
+/* Keep the Users heading/actions in place and scroll only the user table. */
+.users-tab-card {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.users-tab-card .card-head {
+  flex: 0 0 auto;
+}
+
+.users-tab-card > .table-wrap,
+.users-tab-card > .page-skeleton {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.users-tab-card .table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+}
+
 .settings-stack {
   display: flex;
   flex-direction: column;

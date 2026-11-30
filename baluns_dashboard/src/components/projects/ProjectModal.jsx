@@ -13,8 +13,10 @@ import {
   bucket,
   taskMembers,
 } from "../../utils/projectTasks.js";
+import DeleteCommentDialog from "../common/DeleteCommentDialog.jsx";
+import { useComments } from "../common/useComments.js";
 import "./ProjectModal.css";
-import { Upload, FileUp, Trash2 } from "lucide-react";
+import { Upload, FileUp, Pencil, Trash2 } from "lucide-react";
 const TABS = ["Overview", "Tasks", "Activity History","Project Files",];
 
 const initials = (name = "") =>
@@ -53,7 +55,6 @@ export default function ProjectModal({
   onAddMember,
   onRemoveMember,
   onUpdateProject,
-  onAddComment,
   onDelete,
   onLoadActivity,
   actorName = "Project Manager",
@@ -76,6 +77,11 @@ export default function ProjectModal({
   );
   const [holdReason, setHoldReason] = useState("");
   const [commentText, setCommentText] = useState("");
+  const [commentToDelete, setCommentToDelete] = useState(null);
+  const [editingCommentId, setEditingCommentId] = useState(null);
+  const projectComments = useComments("project", liveProject?.id);
+  const comments = projectComments.comments ?? [];
+  const commentsBusy = projectComments.loading || projectComments.saving || projectComments.comments === null;
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -183,11 +189,11 @@ export default function ProjectModal({
   );
 
   const latestCommentActivity = activityItems
-    .filter((item) => item.action === "COMMENT_ADDED")
+    .filter((item) => ["COMMENT_ADDED", "COMMENT_UPDATED", "COMMENT_DELETED"].includes(item.action))
     .slice(0, 2)
     .map((item) => ({
       id: item._id ?? item.id,
-      text: item.commentText ?? item.message ?? "Comment added",
+      text: item.message ?? item.commentText ?? "Comment activity",
       by: item.actorDetails?.actorName ?? item.actorRole ?? "",
       at: item.createdAt ?? item.at,
     }));
@@ -222,7 +228,6 @@ export default function ProjectModal({
     };
 
   const statusOptions = PROJECT_STATUSES || [];
-  const comments = liveProject.comments || [];
   const canUpdate = typeof saveProject === "function";
 
   const memberOptions = [
@@ -283,10 +288,9 @@ export default function ProjectModal({
     try {
       await saveProject(liveProject.id, changes);
       if (nextStatus === "hold" && reason) {
-        if (typeof onAddComment !== "function") {
-          throw new Error("Project comments are unavailable.");
+        if (!await projectComments.save(reason)) {
+          throw new Error("Status saved, but the reason could not be posted as a comment.");
         }
-        await onAddComment(liveProject.id, reason);
         await refreshActivityItems();
       }
       setHoldReason("");
@@ -299,35 +303,26 @@ export default function ProjectModal({
     }
   }
 
+  function cancelCommentEdit() {
+    setEditingCommentId(null);
+    setCommentText("");
+  }
+
   async function addComment(event) {
     event.preventDefault();
-
-    if (
-      !canUpdate ||
-      saving ||
-      !commentText.trim()
-    ) {
-      return;
-    }
-
-    setSaving(true);
-    setError("");
-
-    try {
-      if (typeof onAddComment !== "function") {
-        throw new Error("Project comments are unavailable.");
-      }
-      await onAddComment(liveProject.id, commentText.trim());
+    if (saving || commentsBusy || !commentText.trim()) return;
+    if (await projectComments.save(commentText.trim(), editingCommentId)) {
+      cancelCommentEdit();
       await refreshActivityItems();
-
-      setCommentText("");
-    } catch (err) {
-      setError(
-        err?.message || "Could not save comment."
-      );
-    } finally {
-      setSaving(false);
     }
+  }
+
+  async function removeComment() {
+    if (!commentToDelete || saving || commentsBusy || !projectComments.owns(commentToDelete)) return false;
+    if (!await projectComments.remove(commentToDelete.id)) return false;
+    if (editingCommentId === commentToDelete.id) cancelCommentEdit();
+    void refreshActivityItems();
+    return true;
   }
 
   async function deleteProject() {
@@ -347,6 +342,7 @@ export default function ProjectModal({
   return (
     <Modal
       title="Project details"
+      closeOnEsc={!commentToDelete}
       size="lg"
       onClose={onClose}
     >
@@ -705,24 +701,44 @@ export default function ProjectModal({
                     onChange={(event) =>
                       setCommentText(event.target.value)
                     }
-                    placeholder="Add a project comment..."
-                    disabled={!canUpdate || saving}
+                    placeholder={editingCommentId ? "Edit your comment..." : "Add a project comment..."}
+                    maxLength={5000}
+                    disabled={saving || commentsBusy}
                   />
 
-                  <button
-                    type="submit"
-                    className="pd-primary"
-                    disabled={
-                      !canUpdate ||
-                      saving ||
-                      !commentText.trim()
-                    }
-                  >
-                    Post comment
+                  {editingCommentId && <button type="button" className="pd-link" onClick={cancelCommentEdit}>Cancel edit</button>}
+                  <button type="submit" className="pd-primary" disabled={saving || commentsBusy || !commentText.trim()}>
+                    {editingCommentId ? "Save comment" : "Post comment"}
                   </button>
                 </form>
-
-                
+                {projectComments.loading && <p className="pd-empty" role="status">Loading comments…</p>}
+                {projectComments.error && <p className="pd-error" role="alert">
+                  {projectComments.error} {projectComments.comments === null && <button type="button" className="pd-link" onClick={projectComments.reload}>Retry</button>}
+                </p>}
+                {projectComments.comments && comments.length === 0 && <p className="pd-empty">No comments yet.</p>}
+                {comments.length > 0 && <div className="pd-comments">
+                  {comments.map((comment) => (
+                    <article key={comment.id} className="pd-comment">
+                      <div className="pd-comment-meta">
+                        <strong>{comment.author}</strong>
+                        <span>{fmtStamp(comment.createdAt)}{comment.editedAt && " (edited)"}</span>
+                      </div>
+                      <p>{comment.text}</p>
+                      {projectComments.owns(comment) && (
+                        <div className="pd-comment-actions">
+                          <Button size="sm" variant="secondary" icon={Pencil} disabled={saving || commentsBusy} onClick={() => {
+                            setEditingCommentId(comment.id);
+                            setCommentText(comment.text);
+                          }}>Edit</Button>
+                          <Button size="sm" variant="secondary" icon={Trash2} className="pd-comment-delete"
+                            disabled={saving || commentsBusy} onClick={() => setCommentToDelete(comment)}>
+                            Delete
+                          </Button>
+                        </div>
+                      )}
+                    </article>
+                  ))}
+                </div>}
               </section>
 
               {/* LATEST ACTIVITY */}
@@ -745,13 +761,13 @@ export default function ProjectModal({
                 </div>
 
                 {activityLoading ? (
-                  <p className="pd-empty">Loading latest comments...</p>
+                  <p className="pd-empty">Loading latest activity…</p>
                 ) : activityError ? (
                   <p className="pd-error" role="alert">{activityError}</p>
                 ) : (
                   <ActivityList
                     items={latestCommentActivity}
-                    emptyText="No comments yet."
+                    emptyText="No recent comment activity."
                   />
                 )}
               </section>
@@ -920,6 +936,9 @@ export default function ProjectModal({
         </Button>
       </div>
 
+      {commentToDelete && (
+        <DeleteCommentDialog onCancel={() => setCommentToDelete(null)} onConfirm={removeComment} error={projectComments.error} />
+      )}
       {showDeleteConfirm && (
         <div className="pd-confirm-overlay">
           <section

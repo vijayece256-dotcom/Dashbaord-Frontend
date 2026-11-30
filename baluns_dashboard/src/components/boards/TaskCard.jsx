@@ -43,6 +43,7 @@ export default function TaskCard({
   onDelete,
   onOpen,
   readOnly = false,
+  canDrag = !readOnly,
   tag,
   tint,          // column colour, used to tint the card
   statusLabel,   // column title, shown as the status pill
@@ -53,11 +54,8 @@ export default function TaskCard({
   const description = descriptionToText(task.description);
   const imageCount = countImages(task.description);
   const commentCount = (task.comments || []).length;
+  const taskNumber = task.ticketId || (task.taskNumber == null ? "#---" : "#" + String(task.taskNumber).padStart(3, "0"));
 
-  const taskNumber =
-    task.taskNumber != null
-      ? `#${String(task.taskNumber).padStart(3, "0")}`
-      : "#---";
 
   const [avatarBg, avatarFg] = avatarColors(task.assignee);
 
@@ -100,10 +98,10 @@ export default function TaskCard({
       <div
         className="task-card"
         style={tint ? { "--tint": tint } : undefined}
-        draggable={!readOnly && !showDeleteModal}
-        onDoubleClick={readOnly ? undefined : onOpen}
+        draggable={canDrag && !showDeleteModal}
+        onDoubleClick={onOpen}
         onDragStart={
-          readOnly
+          !canDrag
             ? undefined
             : (event) => {
                 event.dataTransfer.setData("text/plain", String(task.id));
@@ -118,7 +116,7 @@ export default function TaskCard({
           <div className="task-card-right">
             {statusLabel && <span className="task-status">{statusLabel}</span>}
 
-            {!readOnly && (
+            {!readOnly && onDelete && (
               <button
                 type="button"
                 className="task-delete"

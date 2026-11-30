@@ -2,6 +2,7 @@
 import {
   createContext,
   useContext,
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -9,6 +10,9 @@ import {
 
 import { COLUMNS } from "../data/columns.js";
 import { useAuth } from "../context/AuthContext.jsx";
+import { API_BASE_URL } from "../config/env.js";
+
+import { normalizeTask, taskInput, taskRequest } from "../utils/taskApi.js";
 
 const BoardsContext = createContext(null);
 
@@ -132,16 +136,173 @@ function loadInitialData() {
 // -----------------------------------------
 
 export function BoardsProvider({ children }) {
-  const { user, isAdmin } = useAuth();
+  const { user, token, isAdmin } = useAuth();
+  const isReportingManager =
+    user?.isReportingManager === true ||
+    [user?.role, user?.userType].some(
+      (role) => String(role ?? "").trim().toLowerCase().replace(/[\s_-]/g, "") === "reportingmanager"
+    );
   const initialData = useRef(null);
 
   if (initialData.current === null) {
     initialData.current = loadInitialData();
   }
 
-  const [boards, setBoards] = useState(
+  const [localBoards, setLocalBoards] = useState(
     initialData.current.boards
   );
+  const [boardTeams, setBoardTeams] = useState([]);
+  const [boardTeamsLoading, setBoardTeamsLoading] = useState(false);
+  const [boardTeamsError, setBoardTeamsError] = useState("");
+
+  useEffect(() => {
+    if (!token || user?.mustChangePassword) {
+      setBoardTeams([]);
+      setBoardTeamsLoading(false);
+      setBoardTeamsError("");
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    const fetchBoardTeams = async () => {
+      setBoardTeamsLoading(true);
+      setBoardTeamsError("");
+      try {
+        const response = await fetch(`${API_BASE_URL}/v1/board`, {
+          headers: {
+            Accept: "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          signal: controller.signal,
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(result?.message || `Unable to load boards (${response.status}).`);
+        }
+        if (!Array.isArray(result?.boardList)) {
+          throw new Error("Invalid board list response.");
+        }
+
+        if (!controller.signal.aborted) {
+          setBoardTeams(result.boardList
+            .filter((team) => team?._id && team?.teamName)
+            .map((team) => ({
+              id: String(team._id),
+              name: team.teamName,
+              isTeamBoard: true,
+            })));
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setBoardTeams([]);
+          setBoardTeamsError(error.message || "Unable to load boards.");
+        }
+      } finally {
+        if (!controller.signal.aborted) setBoardTeamsLoading(false);
+      }
+    };
+
+    fetchBoardTeams();
+    return () => controller.abort();
+  }, [token, user?.mustChangePassword]);
+
+  const [taskScope, setTaskScope] = useState({ token: null, allTasks: false });
+  const allTasks = taskScope.token === token && taskScope.allTasks;
+  const setAllTasks = (value) => setTaskScope({ token, allTasks: value });
+  const taskSession = useRef(null);
+  const [taskState, setTaskState] = useState(null);
+
+  const loadTasks = useCallback(async (session) => {
+    const revision = ++session.revision;
+    const isCurrent = () => taskSession.current === session && session.revision === revision;
+    setTaskState({ session, tasks: session.tasks, loading: true, error: "" });
+    try {
+      const result = await taskRequest(session.token, "?allTasks=" + session.allTasks, { signal: session.signal });
+      if (!isCurrent()) return;
+      const groups = Object.values(result);
+      if (!groups.every(Array.isArray)) throw new Error("Invalid task list response.");
+      session.tasks = Object.entries(result).flatMap(([group, tasks]) =>
+        tasks.map((task) => ({ ...normalizeTask(task), teamName: group.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/^./, (letter) => letter.toUpperCase()) }))
+      );
+      setTaskState({ session, tasks: session.tasks, loading: false, error: "" });
+    } catch (error) {
+      if (isCurrent()) setTaskState({ session, tasks: session.tasks, loading: false, error: error.message });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!token || user?.mustChangePassword) return undefined;
+    const controller = new AbortController();
+    const session = { token, allTasks, signal: controller.signal, tasks: [], revision: 0, queue: Promise.resolve() };
+    taskSession.current = session;
+    loadTasks(session);
+    return () => {
+      taskSession.current = null;
+      controller.abort();
+    };
+  }, [token, allTasks, user?.mustChangePassword, loadTasks]);
+
+  const visibleTaskState = taskState?.session.token === token && taskState?.session.allTasks === allTasks && !user?.mustChangePassword
+    ? taskState : null;
+  const serverTasks = visibleTaskState?.tasks ?? [];
+  const tasksLoading = Boolean(token && !user?.mustChangePassword && (!visibleTaskState || visibleTaskState.loading));
+  const tasksError = visibleTaskState?.error ?? "";
+
+  const getTask = async (boardId, taskId, signal) => {
+    if (!boardTeams.some((team) => team.id === boardId) && !serverTasks.some((task) => task.id === taskId)) {
+      return localBoards.find((board) => board.id === boardId)?.tasks.find((task) => task.id === taskId);
+    }
+    return normalizeTask(await taskRequest(token, "/" + encodeURIComponent(taskId), { signal }));
+  };
+
+  const mutateTask = (mutation) => {
+    const session = taskSession.current;
+    if (!isAdmin) return Promise.reject(new Error("Admin access is required."));
+    if (!session || session.token !== token) return Promise.reject(new Error("Your session changed. Try again."));
+    const operation = session.queue.then(async () => {
+      if (session.signal.aborted) throw new Error("Your session changed. Try again.");
+      const updated = await mutation(session);
+      if (taskSession.current !== session) return updated;
+      if (Array.isArray(updated.taskList)) {
+        const previous = new Map(session.tasks.map((task) => [task.id, task]));
+        session.tasks = updated.taskList.map((raw) => {
+          const existing = previous.get(raw._id);
+          const task = normalizeTask({ ...raw, taskId: raw.taskTicketId });
+          return {
+            ...task,
+            assignee: task.employeeId === existing?.employeeId ? existing.assignee : "",
+            reporter: existing?.reporter ?? "",
+            teamName: existing?.teamName,
+          };
+        });
+      }
+      await loadTasks(session);
+      return updated;
+    });
+    session.queue = operation.catch(() => {});
+    return operation;
+  };
+
+  const [commentCache, setCommentCache] = useState({ token: null, tasks: {} });
+  const rememberTaskComments = useCallback((taskId, comments) => {
+    setCommentCache((previous) => ({ token, tasks: { ...(previous.token === token ? previous.tasks : {}), [taskId]: comments } }));
+  }, [token]);
+
+  const teamBoards = boardTeams.map((team) => {
+    const localBoard = localBoards.find((board) => String(board.id) === team.id);
+    return {
+      ...localBoard,
+      ...team,
+      tasks: serverTasks.filter((task) => task.boardId === team.id).map((task) => {
+        const comments = commentCache.token === token ? commentCache.tasks[task.id] : undefined;
+        return comments ? { ...task, comments } : task;
+      }),
+    };
+  });
+  const personalBoards = localBoards.filter((board) => !board.isTeamBoard);
+  const boards = isAdmin || isReportingManager
+    ? [...personalBoards, ...teamBoards]
+    : teamBoards;
 
   const taskCounter = useRef(
     initialData.current.counter
@@ -152,13 +313,17 @@ export function BoardsProvider({ children }) {
 // -----------------------------------------
 
 const addBoard = (name) => {
+  if (!isAdmin && !isReportingManager) {
+    throw new Error("Only administrators and reporting managers can create boards.");
+  }
+
   const board = {
     id: newId(),
     name: name.trim(),
     tasks: [],
   };
 
-  setBoards((previous) => [
+  setLocalBoards((previous) => [
     ...previous,
     board,
   ]);
@@ -175,7 +340,7 @@ const deleteBoard = (boardId) => {
     throw new Error("Only administrators can delete boards.");
   }
 
-  setBoards((previous) =>
+  setLocalBoards((previous) =>
     previous.filter((board) => board.id !== boardId)
   );
 };
@@ -188,7 +353,7 @@ const deleteBoard = (boardId) => {
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify(boards)
+        JSON.stringify(localBoards)
       );
 
       localStorage.setItem(
@@ -202,7 +367,7 @@ const deleteBoard = (boardId) => {
         "Browser storage is full. Remove some screenshots from tasks."
       );
     }
-  }, [boards]);
+  }, [localBoards]);
 
   // -----------------------------------------
   // GET NEXT TASK NUMBER
@@ -242,16 +407,23 @@ const deleteBoard = (boardId) => {
   // -----------------------------------------
 
   const updateTasks = (boardId, fn) => {
-    setBoards((previous) =>
-      previous.map((board) =>
-        board.id === boardId
-          ? {
-              ...board,
-              tasks: fn(board.tasks || []),
-            }
-          : board
-      )
-    );
+    setLocalBoards((previous) => {
+      const current = previous.find((board) => String(board.id) === String(boardId));
+      if (current) {
+        return previous.map((board) =>
+          String(board.id) === String(boardId)
+            ? { ...board, tasks: fn(board.tasks || []) }
+            : board
+        );
+      }
+
+      const team = boardTeams.find((board) => board.id === String(boardId));
+      if (!team) return previous;
+      return [...previous, {
+        ...team,
+        tasks: fn([]),
+      }];
+    });
   };
 
   // -----------------------------------------
@@ -259,6 +431,13 @@ const deleteBoard = (boardId) => {
   // -----------------------------------------
 
   const addTask = (boardId, data) => {
+    if (boardTeams.some((team) => team.id === boardId)) {
+      return mutateTask((session) =>
+        taskRequest(token, "?boardId=" + encodeURIComponent(boardId), {
+          method: "POST", body: taskInput(data), signal: session.signal,
+        })
+      );
+    }
     const taskNumber = getNextTaskNumber();
 
     const newTask = {
@@ -294,6 +473,17 @@ const deleteBoard = (boardId) => {
     taskId,
     changes
   ) => {
+    if (boardTeams.some((team) => team.id === boardId)) {
+      return mutateTask(async (session) => {
+        const path = "/" + encodeURIComponent(taskId);
+        const current = normalizeTask(await taskRequest(token, path, { signal: session.signal }));
+        return taskRequest(token, path, {
+          method: "PUT",
+          body: { ...taskInput({ ...current, ...changes, teamId: boardId }), ...(changes.reporterId && { reporterId: changes.reporterId }) },
+          signal: session.signal,
+        });
+      });
+    }
     const {
       id: ignoredId,
       taskNumber: ignoredNumber,
@@ -321,7 +511,7 @@ const deleteBoard = (boardId) => {
     taskId,
     status
   ) => {
-    updateTask(boardId, taskId, {
+    return updateTask(boardId, taskId, {
       status,
     });
   };
@@ -334,6 +524,11 @@ const deleteBoard = (boardId) => {
     boardId,
     taskId
   ) => {
+    if (boardTeams.some((team) => team.id === boardId)) {
+      return mutateTask((session) =>
+        taskRequest(token, "/" + encodeURIComponent(taskId), { method: "DELETE", signal: session.signal })
+      );
+    }
     updateTasks(boardId, (tasks) =>
       tasks.filter(
         (task) => task.id !== taskId
@@ -414,17 +609,37 @@ const deleteBoard = (boardId) => {
   // CONTEXT VALUES
   // -----------------------------------------
 
+  const deleteComment = (boardId, taskId, commentId) => {
+    updateTasks(boardId, (tasks) => tasks.map((task) => task.id === taskId
+      ? { ...task, comments: (task.comments ?? []).filter((comment) => comment.id !== commentId) }
+      : task));
+  };
+
   return (
     <BoardsContext.Provider
       value={{
         boards,
+        boardTeams,
+        boardTeamsLoading,
+        boardTeamsError,
+        canCreateBoard: isAdmin || isReportingManager,
         addBoard,
         deleteBoard, // Newly added
         addTask,
+        getTask,
+        tasksLoading,
+        tasksError,
+        allTasks,
+        setAllTasks,
+        canWriteServerTasks: isAdmin,
+        serverTasks,
+        reloadTasks: () => taskSession.current && loadTasks(taskSession.current),
         updateTask,
         moveTask,
         deleteTask,
         addComment,
+        rememberTaskComments,
+        deleteComment,
         editComment,
         formatTaskNumber,
       }}

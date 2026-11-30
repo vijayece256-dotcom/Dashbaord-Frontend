@@ -62,7 +62,7 @@ export default function Settings() {
       {/* Scrollable content */}
       <div
         className={`settings-content ${
-          active === "designations"
+          active === "designations" || active === "users"
             ? "settings-content-fixed"
             : ""
         }`}

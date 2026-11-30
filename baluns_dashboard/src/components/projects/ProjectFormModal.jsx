@@ -13,7 +13,8 @@ const EMPTY = {
   owner: "",
   department: "",
   team: "",
-  teamId: "",
+  teamId: [],
+  teamIds: [],
   startDate: "",
   endDate: "",
   status: "upcoming",
@@ -34,6 +35,27 @@ export default function ProjectFormModal({
   const [form, setForm] = useState(() => ({
     ...EMPTY,
     ...(project || {}),
+    teamId: Array.isArray(project?.teamIds) && project.teamIds.length
+      ? project.teamIds.map(String)
+      : Array.isArray(project?.teamId)
+      ? project.teamId.map(String)
+      : project?.teamId
+      ? [String(project.teamId)]
+      : [],
+    teamIds: Array.isArray(project?.teamIds) && project.teamIds.length
+      ? project.teamIds.map(String)
+      : Array.isArray(project?.teamId)
+      ? project.teamId.map(String)
+      : project?.teamId
+      ? [String(project.teamId)]
+      : [],
+    teamNames: Array.isArray(project?.teamNames)
+      ? project.teamNames
+      : Array.isArray(project?.teams)
+      ? project.teams.map((team) => team.teamName ?? team.name ?? "").filter(Boolean)
+      : project?.team
+      ? String(project.team).split(",").map((name) => name.trim()).filter(Boolean)
+      : [],
     memberIds: [...(project?.memberIds || [])],
   }));
 
@@ -57,16 +79,36 @@ export default function ProjectFormModal({
     }));
   };
 
+  const updateTeams = (teamIds) => {
+    const teamId = teamIds.map(String);
+    setForm((prev) => {
+      const selectedTeams = teams.filter((item) =>
+        teamIds.includes(String(item._id ?? item.id))
+      );
+      const teamNames = selectedTeams.map((item) => item.teamName ?? item.name ?? "");
+      return {
+        ...prev,
+        teamId,
+        teamIds,
+        teamNames,
+        team: teamNames.join(", "),
+        memberIds: [],
+      };
+    });
+    setErrors((prev) => ({ ...prev, team: "" }));
+  };
+
   
 const filteredEmployees = useMemo(() => {
     const search = employeeSearch.trim().toLowerCase();
   
     return employees.filter((employee) => {
       const matchesTeam =
-        !form.team ||
-        employee.teamId === form.teamId ||
-        employee.team?.trim().toLowerCase() ===
-          form.team.trim().toLowerCase();
+        form.teamIds.length === 0 ||
+        form.teamIds.includes(String(employee.teamId)) ||
+        form.teamNames?.some((name) =>
+          name.trim().toLowerCase() === employee.team?.trim().toLowerCase()
+        );
   
       const matchesSearch = [
         employee.name,
@@ -81,7 +123,7 @@ const filteredEmployees = useMemo(() => {
   
       return matchesTeam && matchesSearch;
     });
-  }, [employees, form.team, form.teamId, employeeSearch]);
+  }, [employees, form.teamIds, form.teamNames, employeeSearch]);
   
 
   const selectedEmployees = employees.filter((e) =>
@@ -100,8 +142,8 @@ const filteredEmployees = useMemo(() => {
     if (!form.owner.trim())
       nextErrors.owner = "Owner is required";
 
-    if (!form.teamId)
-      nextErrors.team = "Team is required";
+    if (form.teamIds.length === 0)
+      nextErrors.team = "Select at least one team";
 
     if (
       form.startDate &&
@@ -117,9 +159,14 @@ const filteredEmployees = useMemo(() => {
 
     const data = {
       ...form,
+      teamId: [...form.teamIds],
       name: form.name.trim(),
       owner: form.owner.trim(),
     };
+
+    delete data.teamIds;
+    delete data.teamNames;
+    delete data.team;
 
     if (!isEdit) delete data.id;
 
@@ -199,30 +246,23 @@ const filteredEmployees = useMemo(() => {
           </div>
 
           <div className="pf-field">
-            <label>Assigned team *</label>
+            <label>
+              Assigned team *
+              <span className="pf-count">{form.teamIds.length} selected</span>
+            </label>
             <Dropdown
               compact
-              className="project-form-dropdown"
-              value={form.teamId}
-              onChange={(teamId) => {
-                const selectedTeam = teams.find(
-                  (team) => String(team._id ?? team.id) === String(teamId)
-                );
-                setForm((prev) => ({
-                  ...prev,
-                  team: selectedTeam?.teamName ?? selectedTeam?.name ?? "",
-                  teamId,
-                  memberIds: [],
-                }));
-                setErrors((prev) => ({ ...prev, team: "" }));
-              }}
-              options={[
-                { id: "", title: "Select team" },
-                ...teams.map((team) => ({
-                  id: String(team._id ?? team.id),
-                  title: team.teamName ?? team.name,
-                })),
-              ]}
+              multiple
+              selectedAsChips
+              className="project-form-dropdown project-team-dropdown"
+              value={form.teamIds}
+              placeholder="Select team(s)"
+              onChange={updateTeams}
+              disabled={teams.length === 0}
+              options={teams.map((team) => ({
+                id: String(team._id ?? team.id),
+                title: team.teamName ?? team.name,
+              }))}
             />
             {errors.team && <small>{errors.team}</small>}
           </div>

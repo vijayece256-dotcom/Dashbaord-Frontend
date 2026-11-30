@@ -1,8 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, List, LayoutGrid, X } from "lucide-react";
 import { generateDummyEmployees } from "../data/dummyEmployees.js";
+import { useAuth } from "../context/AuthContext.jsx";
+import { useProjects } from "../context/ProjectsContext.jsx";
 import { useBoards } from "../context/BoardsContext.jsx";
 import Avatar from "../components/common/Avatar.jsx";
+import TaskDetailModal from "../components/boards/TaskDetailModal.jsx";
 import TaskCard from "../components/boards/TaskCard.jsx";
 import Dropdown from "../components/common/Dropdown.jsx";
 import DatePicker from "../components/common/DatePicker.jsx";
@@ -29,6 +32,11 @@ const STATUSES = [
   {
     id: "testing",
     title: "Testing",
+    color: "var(--burgundy-600, #a3345a)",
+  },
+  {
+    id: "onhold",
+    title: "On Hold",
     color: "var(--burgundy-600, #a3345a)",
   },
   {
@@ -83,6 +91,8 @@ const normStatus = (task) => {
   )
     .toLowerCase()
     .replace(/[^a-z]/g, "");
+
+  if (raw === "onhold") return "onhold";
 
   if (raw.includes("test")) {
     return "testing";
@@ -144,7 +154,30 @@ const EMPTY = {
 // -----------------------------------------
 
 export default function Tasks() {
-  const { boards = [] } = useBoards();
+  const { boards, serverTasks, tasksLoading, tasksError, allTasks, setAllTasks, reloadTasks, getTask } = useBoards();
+  const { user, isAdmin } = useAuth();
+  const { projects: accountProjects } = useProjects();
+
+  const [selectedTask, setSelectedTask] = useState(null);
+  const [detailStatus, setDetailStatus] = useState({});
+  const detailRequest = useRef(null);
+  useEffect(() => () => detailRequest.current?.abort(), []);
+
+  const openTask = async (task) => {
+    detailRequest.current?.abort();
+    const controller = new AbortController();
+    detailRequest.current = controller;
+    setDetailStatus({ loading: true });
+    try {
+      const detail = await getTask(task.boardId, task.id, controller.signal);
+      if (!controller.signal.aborted) {
+        setSelectedTask(detail);
+        setDetailStatus({});
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) setDetailStatus({ error: error.message });
+    }
+  };
 
   const [view, setView] = useState("kanban");
 
@@ -177,13 +210,18 @@ export default function Tasks() {
   // -----------------------------------------
 
   const all = useMemo(() => {
-    return boards.flatMap((board) => {
+    const boardIds = new Set(boards.map((board) => board.id));
+    const extraBoards = serverTasks.filter((task) => !boardIds.has(task.boardId))
+      .map((task) => ({ name: task.teamName, tasks: [task] }));
+    const projectNames = new Map(accountProjects.map((project) => [project.id, project.name]));
+    return [...boards, ...extraBoards].flatMap((board) => {
       return (board.tasks || []).map((task) => ({
         ...task,
 
         department: board.name,
+        boardId: task.boardId ?? board.id,
 
-        project: task.project || "",
+        project: projectNames.get(task.projectId) || task.project || "",
 
         statusId: normStatus(task),
 
@@ -197,7 +235,7 @@ export default function Tasks() {
           "",
       }));
     });
-  }, [boards]);
+  }, [accountProjects, boards, serverTasks]);
 
   // -----------------------------------------
   // FILTER OPTIONS
@@ -422,6 +460,20 @@ const employees = useMemo(() => {
         </div>
       </header>
 
+      {user && !isAdmin && (
+        <label>
+          Task scope{" "}
+          <select value={allTasks ? "projects" : "assigned"} onChange={(event) => setAllTasks(event.target.value === "projects")}>
+            <option value="assigned">Assigned to me</option>
+            <option value="projects">My projects</option>
+          </select>
+        </label>
+      )}
+      {tasksLoading && <p role="status">Loading tasks…</p>}
+      {detailStatus.loading && <p role="status">Loading task details…</p>}
+      {detailStatus.error && <p role="alert">{detailStatus.error}</p>}
+      {tasksError && <p role="alert">{tasksError} <button type="button" onClick={reloadTasks}>Retry</button></p>}
+
       {/* FILTER SECTION */}
 
       <section className="tasks-filters">
@@ -568,15 +620,13 @@ const employees = useMemo(() => {
                   {/* TASK ID */}
 
                   <td className="tk-id">
-  {task.taskNumber != null
-    ? `#${String(task.taskNumber).padStart(3, "0")}`
-    : "—"}
+  {task.ticketId || (task.taskNumber == null ? "—" : "#" + String(task.taskNumber).padStart(3, "0"))}
 </td>
 
                   {/* TASK TITLE */}
 
                   <td className="tk-title">
-                    {task.title}
+                    <button type="button" onClick={() => openTask(task)}>{task.title}</button>
                   </td>
 
                   {/* PROJECT */}
@@ -681,7 +731,7 @@ const employees = useMemo(() => {
 
         <div className="tasks-kanban">
 
-          {STATUSES.map((status) => {
+          {STATUSES.filter((status) => status.id !== "testing" || all.some((task) => !task.isServerTask)).map((status) => {
             const columnTasks = tasks.filter(
               (task) => task.statusId === status.id
             );
@@ -726,6 +776,7 @@ const employees = useMemo(() => {
                       key={`${task.department}-${task.id ?? index}`}
                       task={task}
                       readOnly
+                      onOpen={() => openTask(task)}
                       tag={task.department}
                     />
                   ))}
@@ -738,7 +789,10 @@ const employees = useMemo(() => {
 
         </div>
       )}
-
+      {selectedTask && (
+        <TaskDetailModal key={selectedTask.id} task={selectedTask} canEdit={false}
+          onClose={() => setSelectedTask(null)} />
+      )}
     </div>
   );
 }

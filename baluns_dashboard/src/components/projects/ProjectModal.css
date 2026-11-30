@@ -52,7 +52,15 @@
 .pd-comment { border-top: 1px solid #f0e9ef; padding-top: 10px; }
 .pd-comment-meta { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; }
 .pd-comment-meta span { color: #948b98; }
-.pd-comment p { margin: 7px 0 0; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pd-comment p { margin: 7px 0 0; color: var(--grey-900); font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pd-comment-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.pd-comment-actions .btn { height: 24px; padding: 0 5px; gap: 4px; border: 0; border-radius: 5px; font-size: 11px; }
+.pd-comment-actions .btn svg { width: 12px; height: 12px; }
+.pd-comment-actions .btn:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.pd-comment-actions .pd-comment-delete { color: #a52345; }
+.pd-comment-actions .pd-comment-delete:hover:not(:disabled) { background: #fbeaf0; }
+:root[data-theme="dark"] .pd-comment-actions .pd-comment-delete { color: #f3a0bc; }
+:root[data-theme="dark"] .pd-comment-actions .pd-comment-delete:hover:not(:disabled) { background: #443044; }
 .pd-tasks { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
 .pd-task { display: flex; justify-content: space-between; align-items: center; gap: 12px; border: 1px solid #e9e2ea; border-radius: 10px; padding: 12px; }
 .pd-task strong { display: block; font-size: 13px; }

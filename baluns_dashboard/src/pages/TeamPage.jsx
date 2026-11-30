@@ -559,7 +559,6 @@ export default function TeamPage() {
         <EmployeeFormModal
           key={getId(editing) || "new-employee"}
           employee={editing}
-          employees={employees}
           accounts={accounts}
           accountsLoading={accountsLoading}
           accountsError={accountsError}

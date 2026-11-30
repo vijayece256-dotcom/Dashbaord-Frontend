@@ -393,6 +393,17 @@
     color: #be123c;
     font-size: 12px;
   }
+
+  .employee-manager-error {
+    display: block;
+    margin-top: 6px;
+    color: #be123c;
+    font-size: 12px;
+  }
+
+  :root[data-theme="dark"] .employee-manager-error {
+    color: #ff8dac;
+  }
   
   /* Responsive */
   

@@ -56,7 +56,6 @@ export default function Projects() {
     updateProject,
     deleteProject,
     getProject,
-    addProjectComment,
     getProjectActivity,
   } = useProjects();
 
@@ -421,11 +420,11 @@ export default function Projects() {
 
       {selectedProject && (
         <ProjectModal
+        key={selectedProject.id}
         project={projects.find((p) => p.id === selectedProject.id)}
         employees={employees}
         tasks={allTasks}
         onUpdateProject={updateProject}
-        onAddComment={addProjectComment}
         onLoadActivity={getProjectActivity}
         onDelete={isAdmin ? async (projectId) => {
           await deleteProject(projectId);

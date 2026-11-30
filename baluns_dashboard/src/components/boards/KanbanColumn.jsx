@@ -56,6 +56,7 @@ export default function KanbanColumn({
     <section
       className={`kanban-col ${isOver ? "kanban-col-over" : ""}`}
       onDragOver={(e) => {
+        if (!onDropTask) return;
         e.preventDefault();
         setIsOver(true);
       }}
@@ -66,7 +67,7 @@ export default function KanbanColumn({
         e.preventDefault();
         setIsOver(false);
         const taskId = e.dataTransfer.getData("text/plain");
-        if (taskId) onDropTask(taskId, column.id);
+        if (taskId) onDropTask?.(taskId, column.id);
       }}
     >
       <header className="kanban-col-head">
@@ -141,7 +142,8 @@ export default function KanbanColumn({
             task={t}
             tint={column.color}
             statusLabel={column.title}
-            onDelete={() => onDeleteTask(t.id)}
+            onDelete={onDeleteTask ? () => onDeleteTask(t.id) : undefined}
+            canDrag={Boolean(onDropTask)}
             onOpen={() => onOpenTask(t.id)}
           />
         ))}

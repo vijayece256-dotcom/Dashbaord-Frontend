@@ -276,3 +276,69 @@
     }
   }
   
+/* Full-screen sign-in transition */
+.login-loader {
+  display: grid;
+  min-height: 100dvh;
+  place-items: center;
+  background: var(--surface);
+  color: var(--grey-900);
+}
+
+.login-loader-stage {
+  position: relative;
+  width: min(260px, calc(100vw - 16px));
+  height: 96px;
+}
+
+.login-loader-badge {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  width: 64px;
+  height: 64px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--burgundy-700);
+  color: #fff;
+  transform: translate(-50%, -50%);
+  transition: transform 480ms cubic-bezier(.22, 1, .36, 1), border-radius 480ms;
+}
+
+.login-loader-spinner, .login-loader-monogram { grid-area: 1 / 1; transition: opacity 180ms ease; }
+.login-loader-spinner {
+  width: 31px;
+  height: 31px;
+  box-sizing: border-box;
+  border: 3px solid transparent;
+  border-top-color: currentColor;
+  border-bottom-color: currentColor;
+  border-radius: 50%;
+  animation: baluns-loader-spin 780ms linear infinite;
+}
+.login-loader-monogram { opacity: 0; font-size: 28px; font-weight: 650; }
+
+.login-loader-brand {
+  position: absolute;
+  top: 50%;
+  left: calc(50% - 33px);
+  display: grid;
+  gap: 4px;
+  opacity: 0;
+  transform: translate(10px, -50%);
+  transition: opacity 300ms ease 130ms, transform 380ms cubic-bezier(.22, 1, .36, 1) 80ms;
+}
+.login-loader-brand strong { font-size: 39px; font-weight: 700; line-height: 1; letter-spacing: -.045em; }
+.login-loader-brand span { color: var(--grey-500); font-size: 13px; font-weight: 550; }
+
+.login-loader[data-ready="true"] .login-loader-badge { transform: translate(calc(-50% - 78px), -50%) scale(.8); border-radius: 15px; }
+.login-loader[data-ready="true"] .login-loader-spinner { opacity: 0; }
+.login-loader[data-ready="true"] .login-loader-monogram { opacity: 1; transition-delay: 180ms; }
+.login-loader[data-ready="true"] .login-loader-brand { opacity: 1; transform: translate(0, -50%); }
+
+@keyframes baluns-loader-spin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .login-loader *, .login-loader[data-ready="true"] * { animation: none; transition: none; }
+}
