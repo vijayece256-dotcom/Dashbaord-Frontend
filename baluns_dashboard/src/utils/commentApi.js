@@ -28,7 +28,7 @@ export async function commentRequest(token, type, targetId, { method = "GET", co
     ...(text !== undefined && { body: JSON.stringify({ comments: text }) }),
   });
   const result = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(result?.message || "Comment request failed (" + response.status + ").");
+  if (!response.ok) throw new Error(Object.values(result?.errors ?? {}).find((value) => typeof value === "string") || result?.message || "Comment request failed (" + response.status + ").");
   if (method === "DELETE") return;
   if (method === "GET") {
     if (!Array.isArray(result?.comments)) throw new Error("Invalid comments response.");

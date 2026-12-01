@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
-import TaskCard from "./TaskCard.jsx";
+import TaskCard, { TASK_DRAG_TYPE } from "./TaskCard.jsx";
 import Dropdown from "../common/Dropdown.jsx";
 import "./KanbanColumn.css";
 
@@ -56,8 +56,9 @@ export default function KanbanColumn({
     <section
       className={`kanban-col ${isOver ? "kanban-col-over" : ""}`}
       onDragOver={(e) => {
-        if (!onDropTask) return;
+        if (!onDropTask || !e.dataTransfer.types.includes(TASK_DRAG_TYPE)) return;
         e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
         setIsOver(true);
       }}
       onDragLeave={(e) => {
@@ -66,7 +67,7 @@ export default function KanbanColumn({
       onDrop={(e) => {
         e.preventDefault();
         setIsOver(false);
-        const taskId = e.dataTransfer.getData("text/plain");
+        const taskId = e.dataTransfer.getData(TASK_DRAG_TYPE);
         if (taskId) onDropTask?.(taskId, column.id);
       }}
     >

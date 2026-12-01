@@ -120,3 +120,19 @@
   .date-picker-trigger,
   .date-picker-day { animation: none; transition: none; }
 }
+
+.date-picker-month-year { display: flex; justify-content: center; gap: 6px; min-width: 0; }
+.date-picker-month-year select {
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px;
+  border: 1px solid var(--grey-300);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--grey-900);
+  font: inherit;
+  font-size: 13px;
+}
+:root[data-theme="dark"] .date-picker-month-year select { color-scheme: dark; }
+
+.date-picker-range-hint { margin: 8px 4px 4px; color: var(--grey-900); font-size: 12px; line-height: 1.4; }

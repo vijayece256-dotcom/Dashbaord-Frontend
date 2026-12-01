@@ -12,7 +12,7 @@ import BoardPage from "./pages/BoardPage.jsx";
 import Settings from "./pages/Settings.jsx";
 import Placeholder from "./pages/Placeholder.jsx";
 import Announcements from "./pages/Announcements.jsx";
-import Notifications from "./pages/Notifications.jsx";
+import Notifications, { MentionedComment } from "./pages/Notifications.jsx";
 import { useAuth } from "./context/AuthContext.jsx";
 
 
@@ -86,6 +86,7 @@ export default function App() {
             <Route path="/settings" element={<Settings />} />
             <Route path="/announcements" element={<Announcements />} />
             <Route path="/notifications" element={<Notifications />} />
+            <Route path="/notifications/:type/:targetId/:commentId" element={<MentionedComment />} />
           </Route>
         </Route>
       </Route>

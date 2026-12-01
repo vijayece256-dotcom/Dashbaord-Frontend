@@ -545,6 +545,7 @@ export default function TeamPage() {
       {selected && (
         <EmployeeDetailModal
           employee={selected}
+          features={features}
           projects={projects}
           boards={boards}
           isAdmin={isAdmin}

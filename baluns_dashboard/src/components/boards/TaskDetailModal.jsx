@@ -8,6 +8,8 @@ import {
 } from "react";
 import { X, ImagePlus, Trash2, Pencil } from "lucide-react";
 import DeleteCommentDialog from "../common/DeleteCommentDialog.jsx";
+import { initializeCommentEditor, RichToolbar, useCommentMentions } from "../common/CommentMentions.jsx";
+import { safeCommentHtml } from "../../utils/commentHtml.js";
 import { useComments } from "../common/useComments.js";
 import { TASK_COLUMNS } from "../../utils/taskApi.js";
 import { useEmployees } from "../../context/EmployeesContext.jsx";
@@ -24,61 +26,24 @@ import "./TaskDetailModal.css";
 
 const MAX_IMAGES = 8;
 
-// Only allow simple formatting in saved comments (never render arbitrary HTML).
-function safeCommentHtml(value = "") {
-  const doc = new DOMParser().parseFromString(value, "text/html");
-  const allowed = new Set(["B", "STRONG", "I", "EM", "U", "S", "UL", "OL", "LI", "P", "DIV", "BR"]);
-  function clean(node) {
-    for (const child of [...node.childNodes]) {
-      if (child.nodeType === 8) { child.remove(); continue; }
-      if (child.nodeType !== 1) continue;
-      if (!allowed.has(child.tagName)) {
-        child.replaceWith(doc.createTextNode(child.textContent || ""));
-      } else {
-        for (const attr of [...child.attributes]) child.removeAttribute(attr.name);
-        clean(child);
-      }
-    }
-  }
-  clean(doc.body);
-  return doc.body.innerHTML;
-}
-
-function RichToolbar({ editorRef }) {
-  const commands = [
-    ["bold", "B", "Bold"], ["italic", "I", "Italic"],
-    ["underline", "U", "Underline"],
-    ["insertUnorderedList", "• List", "Bullet list"],
-    ["insertOrderedList", "1. List", "Numbered list"],
-  ];
-  return (
-    <div className="detail-toolbar" role="toolbar" aria-label="Text formatting">
-      {commands.map(([command, label, title]) => (
-        <button key={command} type="button" title={title} aria-label={title}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => {
-            editorRef.current?.focus();
-            document.execCommand(command, false, null);
-            editorRef.current?.dispatchEvent(new Event("input", { bubbles: true }));
-          }}>{label}</button>
-      ))}
-    </div>
-  );
-}
-
-function CommentEditor({ value, onChange, editorRef, placeholder, onSubmit }) {
+function CommentEditor({ value, onChange, editorRef, placeholder, onSubmit, mentionsEnabled }) {
   const localRef = useRef(null);
   const ref = editorRef || localRef;
+  const mentions = useCommentMentions(ref, onChange, mentionsEnabled);
   useLayoutEffect(() => {
-    if (ref.current) ref.current.innerHTML = safeCommentHtml(value);
+    if (ref.current) initializeCommentEditor(ref.current, value);
   }, []);
   return (
     <div className="detail-editor-shell">
       <RichToolbar editorRef={ref} />
       <div ref={ref} className="rich-editor detail-comment-editor" contentEditable
-        suppressContentEditableWarning data-placeholder={placeholder}
-        onInput={(e) => onChange(e.currentTarget.innerHTML)}
+        suppressContentEditableWarning data-placeholder={placeholder} role="textbox" aria-label={placeholder} aria-multiline="true"
+        {...mentions.attributes}
+        onInput={(e) => { onChange(e.currentTarget.innerHTML); mentions.inspect(); }}
+        onClick={mentions.inspect} onBlur={mentions.close}
+        onKeyUp={(e) => { if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) mentions.inspect(); }}
         onKeyDown={(e) => {
+          if (mentions.onKeyDown(e)) { e.stopPropagation(); return; }
           if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); onSubmit?.(); }
           e.stopPropagation();
         }}
@@ -86,6 +51,7 @@ function CommentEditor({ value, onChange, editorRef, placeholder, onSubmit }) {
           e.preventDefault();
           document.execCommand("insertText", false, e.clipboardData.getData("text/plain"));
         }} />
+      {mentions.menu}
     </div>
   );
 }
@@ -132,7 +98,8 @@ export default function TaskDetailModal({ task, onUpdate, onAddComment, onEditCo
   const [saveError, setSaveError] = useState("");
   const serverTask = task.isServerTask;
   const [updatedReporterId, setUpdatedReporterId] = useState(null);
-  const canEditReporter = canEdit || (serverTask && isAdmin);
+  const [updatedDates, setUpdatedDates] = useState({});
+  const canEditTaskFields = canEdit || (serverTask && isAdmin);
   const canComment = Boolean(serverTask ? currentUser : onAddComment && canEdit);
   const apiComments = useComments("task", serverTask ? task.id : null);
   const loadedComments = apiComments.comments;
@@ -418,8 +385,13 @@ const employees = useMemo(
     if (await submitComment(editText, editingId)) cancelEdit();
   };
 
-  const startDate = task.startDate || "";
-  const endDate = task.endDate || task.dueDate || "";
+  const startDate = updatedDates.startDate ?? (task.startDate || "");
+  const endDate = updatedDates.endDate ?? (task.endDate || task.dueDate || "");
+  const saveDates = async (changes) => {
+    if (await updateRef.current(changes) && !onUpdate) {
+      setUpdatedDates((dates) => ({ ...dates, ...changes }));
+    }
+  };
   const dateProblem = startDate && endDate && endDate < startDate;
   const comments = serverTask ? loadedComments ?? [] : [...(task.comments ?? [])].reverse();
   const commentsBusy = savingComment || (serverTask && (apiComments.loading || apiComments.saving));
@@ -499,7 +471,7 @@ const employees = useMemo(
                 <span className="modal-label">Daily updates ({comments.length})</span>
 
                 {canComment && <>
-                <CommentEditor editorRef={commentRef} value={comment} onChange={setComment}
+                <CommentEditor mentionsEnabled={serverTask} editorRef={commentRef} value={comment} onChange={setComment}
                   placeholder="Write today's update..." onSubmit={postComment} />
                 <div className="detail-comment-actions">
                   <span className="detail-hint">Ctrl+Enter to post</span>
@@ -528,20 +500,20 @@ const employees = useMemo(
                           <span>{formatTime(c.createdAt)}</span>
                           {c.editedAt && <span className="detail-edited">(edited)</span>}
                           {canComment && ownsComment(c) && editingId !== c.id && (
-                            <>
+                            <div className="detail-comment-tools">
                               <button type="button" className="detail-comment-edit" disabled={commentsBusy} onClick={() => startEdit(c)}>
                                 <Pencil size={12} /> Edit
                               </button>
                               {(serverTask || onDeleteComment) && <button type="button" className="detail-comment-edit" disabled={commentsBusy} onClick={() => setCommentToDelete(c)}>
                                 <Trash2 size={12} /> Delete
                               </button>}
-                            </>
+                            </div>
                           )}
                         </div>
 
                         {editingId === c.id ? (
                           <>
-                            <CommentEditor key={editingId} editorRef={editRef} value={editText}
+                            <CommentEditor mentionsEnabled={serverTask} key={editingId} editorRef={editRef} value={editText}
                               onChange={setEditText} placeholder="Edit your update..." onSubmit={saveEdit} />
                             <div className="detail-edit-actions">
                               <button className="modal-btn modal-btn-outline" onClick={cancelEdit}>
@@ -573,7 +545,7 @@ const employees = useMemo(
                 selectedAsChips
                 value={task.status}
                 options={serverTask ? TASK_COLUMNS : COLUMNS}
-                disabled={!canEdit}
+                disabled={!canEditTaskFields}
                 onChange={(status) => updateRef.current({ status })}
               />
 
@@ -617,7 +589,7 @@ const employees = useMemo(
                       value={assigneeValue}
                       selectedOption={assigneeFallback}
                       options={assigneeOptions}
-                      disabled={!canEdit}
+                      disabled={!canEditTaskFields}
                       onChange={(id) => {
                         const employee = findTeamEmployee(id);
                         const name = employee?.name || "";
@@ -645,7 +617,7 @@ const employees = useMemo(
                       value={reporterValue}
                       selectedOption={reporterFallback}
                       options={reporterOptions}
-                      disabled={!canEditReporter || (serverTask && teamEmployees.length === 0)}
+                      disabled={!canEditTaskFields || (serverTask && teamEmployees.length === 0)}
                       onChange={async (id) => {
                         if (id === reporterValue) return;
                         if (serverTask) {
@@ -663,7 +635,7 @@ const employees = useMemo(
                 </div>
 
 
-                {!serverTask && <div className="detail-row">
+                <div className="detail-row">
                   <label className="detail-label" htmlFor="detail-start">Start date</label>
                   <DatePicker
                     id="detail-start"
@@ -671,10 +643,11 @@ const employees = useMemo(
                     className="detail-date-picker"
                     ariaLabel="Task start date"
                     value={startDate}
-                    disabled={!canEdit}
-                    onChange={(value) => updateRef.current({ startDate: value })}
+                    disabled={!canEditTaskFields}
+                    max={endDate || undefined}
+                    onChange={(value) => saveDates({ startDate: value })}
                   />
-                </div>}
+                </div>
 
                 <div className="detail-row">
                   <label className="detail-label" htmlFor="detail-end">End date</label>
@@ -684,9 +657,9 @@ const employees = useMemo(
                     className="detail-date-picker"
                     ariaLabel="Task end date"
                     value={endDate}
-                    disabled={!canEdit}
+                    disabled={!canEditTaskFields}
                     min={startDate || undefined}
-                    onChange={(value) => updateRef.current({ endDate: value, dueDate: value })}
+                    onChange={(value) => saveDates({ endDate: value, dueDate: value })}
                   />
                 </div>
                 {serverTask && <div className="detail-row">

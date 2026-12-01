@@ -14,6 +14,8 @@ import {
   taskMembers,
 } from "../../utils/projectTasks.js";
 import DeleteCommentDialog from "../common/DeleteCommentDialog.jsx";
+import { MentionCommentInput } from "../common/CommentMentions.jsx";
+import { commentTextContent, safeCommentHtml } from "../../utils/commentHtml.js";
 import { useComments } from "../common/useComments.js";
 import "./ProjectModal.css";
 import { Upload, FileUp, Pencil, Trash2 } from "lucide-react";
@@ -310,8 +312,8 @@ export default function ProjectModal({
 
   async function addComment(event) {
     event.preventDefault();
-    if (saving || commentsBusy || !commentText.trim()) return;
-    if (await projectComments.save(commentText.trim(), editingCommentId)) {
+    if (saving || commentsBusy || !commentTextContent(commentText)) return;
+    if (await projectComments.save(safeCommentHtml(commentText).trim(), editingCommentId)) {
       cancelCommentEdit();
       await refreshActivityItems();
     }
@@ -694,20 +696,13 @@ export default function ProjectModal({
                   onSubmit={addComment}
                   className="pd-comment-form"
                 >
-                  <textarea
-                    className="pd-textarea"
-                    rows={2}
-                    value={commentText}
-                    onChange={(event) =>
-                      setCommentText(event.target.value)
-                    }
+                  <MentionCommentInput key={editingCommentId || "new-comment"}
+                    value={commentText} onChange={setCommentText}
                     placeholder={editingCommentId ? "Edit your comment..." : "Add a project comment..."}
-                    maxLength={5000}
-                    disabled={saving || commentsBusy}
-                  />
+                    disabled={saving || commentsBusy} />
 
                   {editingCommentId && <button type="button" className="pd-link" onClick={cancelCommentEdit}>Cancel edit</button>}
-                  <button type="submit" className="pd-primary" disabled={saving || commentsBusy || !commentText.trim()}>
+                  <button type="submit" className="pd-primary" disabled={saving || commentsBusy || !commentTextContent(commentText)}>
                     {editingCommentId ? "Save comment" : "Post comment"}
                   </button>
                 </form>
@@ -723,7 +718,7 @@ export default function ProjectModal({
                         <strong>{comment.author}</strong>
                         <span>{fmtStamp(comment.createdAt)}{comment.editedAt && " (edited)"}</span>
                       </div>
-                      <p>{comment.text}</p>
+                      <div className="comment-mention-body" dangerouslySetInnerHTML={{ __html: safeCommentHtml(comment.text) }} />
                       {projectComments.owns(comment) && (
                         <div className="pd-comment-actions">
                           <Button size="sm" variant="secondary" icon={Pencil} disabled={saving || commentsBusy} onClick={() => {

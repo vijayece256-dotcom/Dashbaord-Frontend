@@ -6,7 +6,7 @@ import { useProjects } from "../context/ProjectsContext.jsx";
 import { useBoards } from "../context/BoardsContext.jsx";
 import Avatar from "../components/common/Avatar.jsx";
 import TaskDetailModal from "../components/boards/TaskDetailModal.jsx";
-import TaskCard from "../components/boards/TaskCard.jsx";
+import TaskCard, { TASK_DRAG_TYPE } from "../components/boards/TaskCard.jsx";
 import Dropdown from "../components/common/Dropdown.jsx";
 import DatePicker from "../components/common/DatePicker.jsx";
 import { formatDate } from "../utils/format.js";
@@ -154,10 +154,11 @@ const EMPTY = {
 // -----------------------------------------
 
 export default function Tasks() {
-  const { boards, serverTasks, tasksLoading, tasksError, allTasks, setAllTasks, reloadTasks, getTask } = useBoards();
+  const { boards, serverTasks, tasksLoading, tasksError, allTasks, setAllTasks, reloadTasks, getTask, moveTask } = useBoards();
   const { user, isAdmin } = useAuth();
   const { projects: accountProjects } = useProjects();
 
+  const [moveError, setMoveError] = useState("");
   const [selectedTask, setSelectedTask] = useState(null);
   const [detailStatus, setDetailStatus] = useState({});
   const detailRequest = useRef(null);
@@ -469,9 +470,10 @@ const employees = useMemo(() => {
           </select>
         </label>
       )}
-      {tasksLoading && <p role="status">Loading tasks…</p>}
-      {detailStatus.loading && <p role="status">Loading task details…</p>}
+      {/* {tasksLoading && <p role="status">Loading tasks…</p>}
+      {detailStatus.loading && <p role="status">Loading task details…</p>} */}
       {detailStatus.error && <p role="alert">{detailStatus.error}</p>}
+      {moveError && <p role="alert">{moveError}</p>}
       {tasksError && <p role="alert">{tasksError} <button type="button" onClick={reloadTasks}>Retry</button></p>}
 
       {/* FILTER SECTION */}
@@ -740,6 +742,28 @@ const employees = useMemo(() => {
               <section
                 className="kanban-col"
                 key={status.id}
+                onDragOver={isAdmin ? (event) => {
+                  if (!event.dataTransfer.types.includes(TASK_DRAG_TYPE)) return;
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = "move";
+                } : undefined}
+                onDrop={isAdmin ? async (event) => {
+                  event.preventDefault();
+                  const taskId = event.dataTransfer.getData(TASK_DRAG_TYPE);
+                  const task = tasks.find((item) => item.id === taskId);
+                  if (!task || !task.boardId || task.statusId === status.id) return;
+                  setMoveError("");
+                  if ((task.isServerTask && status.id === "testing") || (!task.isServerTask && status.id === "onhold")) {
+                    setMoveError("That status is unavailable for this task.");
+                    return;
+                  }
+                  const nextStatus = { aligned: "alignednext", progress: "inprogress" }[status.id] ?? status.id;
+                  try {
+                    await moveTask(task.boardId, task.id, nextStatus);
+                  } catch (error) {
+                    setMoveError(error.message);
+                  }
+                } : undefined}
               >
 
                 {/* COLUMN HEADER */}
@@ -776,6 +800,7 @@ const employees = useMemo(() => {
                       key={`${task.department}-${task.id ?? index}`}
                       task={task}
                       readOnly
+                      canDrag={isAdmin && Boolean(task.boardId)}
                       onOpen={() => openTask(task)}
                       tag={task.department}
                     />
@@ -790,7 +815,9 @@ const employees = useMemo(() => {
         </div>
       )}
       {selectedTask && (
-        <TaskDetailModal key={selectedTask.id} task={selectedTask} canEdit={false}
+        <TaskDetailModal key={selectedTask.id}
+          task={selectedTask.isServerTask ? serverTasks.find((task) => task.id === selectedTask.id) ?? selectedTask : selectedTask}
+          canEdit={false}
           onClose={() => setSelectedTask(null)} />
       )}
     </div>

@@ -1,49 +1,12 @@
 import {
   X,
   Pencil,
-  Check,
-  Minus,
   Kanban,
   ShieldCheck,
   ListChecks,
 } from "lucide-react";
 
 import "./EmployeeDetailModal.css";
-
-const FEATURES = [
-  {
-    key: "dashboard",
-    label: "Dashboard",
-    actions: ["view"],
-  },
-  {
-    key: "tasks",
-    label: "Tasks",
-    actions: ["view", "create", "edit", "delete"],
-  },
-  {
-    key: "projects",
-    label: "Projects",
-    actions: ["view", "create", "edit", "delete"],
-  },
-  {
-    key: "team",
-    label: "Team",
-    actions: ["view", "create", "edit", "delete"],
-  },
-  {
-    key: "boards",
-    label: "Task boards",
-    actions: ["view", "create", "edit", "delete"],
-  },
-  {
-    key: "analytics",
-    label: "Analytics",
-    actions: ["view"],
-  },
-];
-
-const ACTIONS = ["view", "create", "edit", "delete"];
 
 const getId = (item) =>
   item?._id ?? item?.id ?? "";
@@ -56,6 +19,7 @@ export default function EmployeeDetailModal({
   employee: e,
   projects = [],
   boards = [],
+  features = [],
   isAdmin = false,
   onClose,
   onEdit,
@@ -125,6 +89,7 @@ export default function EmployeeDetailModal({
   const assignedTasks = boards.flatMap((board) =>
     (board.tasks || [])
       .filter((task) => {
+        if (task.employeeId) return String(task.employeeId) === String(getId(e));
         const assignees = [
           task.assignee,
           ...(Array.isArray(task.assignees)
@@ -174,39 +139,18 @@ export default function EmployeeDetailModal({
   );
 
   const pendingTasks =
-    assignedTasks.length - completedTasks.length;
+    assignedTasks.length - completedTasks.length - inProgressTasks.length;
 
   // ---------------------------------------
   // FEATURE ACCESS
   // ---------------------------------------
 
-  const permissions = e.permissions || {};
-
-  const hasPermissionData = e.permissions != null;
-
-  const enabledFeatures = FEATURES.filter(
-    (feature) => permissions[feature.key]?.view === true
-  ).length;
-
-  // ---------------------------------------
-  // BOARD ACCESS
-  // ---------------------------------------
-
-  const boardAccess = (
-    Array.isArray(e.boardAccess) ? e.boardAccess : []
-  ).map((board) =>
-    String(
-      typeof board === "object"
-        ? getId(board)
-        : board
-    )
-  );
-
-  const allowedBoards = boards.filter(
-    (board) =>
-      permissions.boards?.view === true &&
-      boardAccess.includes(String(getId(board)))
-  );
+  const featureNames = new Map(features.map((feature) => [String(feature.featureCode), feature.featureName]));
+  const featureCodes = [...new Set(e.featureAccess ?? [])];
+  const teamId = String(e.teamId || getId(e.team));
+  const teamBoards = teamId && e.isActive !== false && e.status !== "inactive"
+    ? boards.filter((board) => board.isTeamBoard && String(getId(board)) === teamId)
+    : [];
 
   // ---------------------------------------
   // UI
@@ -330,7 +274,7 @@ export default function EmployeeDetailModal({
                 <strong>{assignedTasks.length}</strong>
               </div>
 
-              <div className="employee-task-stat progress">
+              <div className="employee-task-stat employee-task-stat-in-progress">
                 <span>In progress</span>
                 <strong>{inProgressTasks.length}</strong>
               </div>
@@ -405,153 +349,44 @@ export default function EmployeeDetailModal({
                 Feature access
               </h3>
 
-              {hasPermissionData && (
-                <span className="employee-access-count">
-                  {enabledFeatures} of {FEATURES.length} enabled
-                </span>
-              )}
+              <span className="employee-access-count">{featureCodes.length} enabled</span>
             </div>
 
-            {!hasPermissionData ? (
-              <p className="team-muted">
-                No feature permissions recorded.
-              </p>
-            ) : (
+            {featureCodes.length ? (
               <div className="employee-detail-table-wrap">
                 <table className="employee-detail-permissions">
-                  <thead>
-                    <tr>
-                      <th>Feature</th>
-                      <th>View</th>
-                      <th>Create</th>
-                      <th>Edit</th>
-                      <th>Delete</th>
-                    </tr>
-                  </thead>
-
+                  <thead><tr><th>Feature</th><th>Code</th></tr></thead>
                   <tbody>
-                    {FEATURES.map((feature) => (
-                      <tr key={feature.key}>
-                        <td>{feature.label}</td>
-
-                        {ACTIONS.map((action) => {
-                          const applicable =
-                            feature.actions.includes(action);
-
-                          const allowed =
-                            permissions[feature.key]?.[
-                              action
-                            ] === true;
-
-                          return (
-                            <td key={action}>
-                              {!applicable ? (
-                                <span className="employee-permission-na">
-                                  —
-                                </span>
-                              ) : allowed ? (
-                                <span
-                                  className="employee-permission-allowed"
-                                  title="Allowed"
-                                  aria-label="Allowed"
-                                >
-                                  <Check size={14} />
-                                </span>
-                              ) : (
-                                <span
-                                  className="employee-permission-denied"
-                                  title="Restricted"
-                                  aria-label="Restricted"
-                                >
-                                  <X size={13} />
-                                </span>
-                              )}
-                            </td>
-                          );
-                        })}
+                    {featureCodes.map((code) => (
+                      <tr key={code}>
+                        <td>{featureNames.get(String(code)) || code}</td>
+                        <td>{code}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-            )}
-
-            <div className="employee-permission-legend">
-              <span>
-                <Check size={14} />
-                Allowed
-              </span>
-
-              <span>
-                <X size={14} />
-                Restricted
-              </span>
-
-              <span>
-                <Minus size={14} />
-                Not applicable
-              </span>
-            </div>
+            ) : <p className="team-muted">No features assigned.</p>}
           </div>
-
-          {/* BOARD ACCESS */}
 
           <div className="team-panel">
             <div className="employee-detail-section-head">
-              <h3>
-                <Kanban size={17} />
-                Board access
-              </h3>
-
-              <span className="employee-access-count">
-                {hasPermissionData
-                  ? `${allowedBoards.length} of ${boards.length} boards`
-                  : "Not recorded"}
-              </span>
+              <h3><Kanban size={17} /> Board access</h3>
+              <span className="employee-access-count">{teamBoards.length} {teamBoards.length === 1 ? "board" : "boards"}</span>
             </div>
-
-            <div className="employee-detail-board-list">
-              {boards.map((board) => {
-                const allowed =
-                  permissions.boards?.view === true &&
-                  boardAccess.includes(
-                    String(getId(board))
-                  );
-
-                return (
-                  <div
-                    className="employee-detail-board"
-                    key={getId(board)}
-                  >
+            {teamBoards.length ? (
+              <div className="employee-detail-board-list">
+                {teamBoards.map((board) => (
+                  <div className="employee-detail-board" key={getId(board)}>
                     <div className="employee-detail-board-name">
-                      <span className="employee-detail-board-icon">
-                        <Kanban size={17} />
-                      </span>
-
+                      <span className="employee-detail-board-icon"><Kanban size={17} /></span>
                       <strong>{board.name}</strong>
                     </div>
-
-                    <span
-                      className={`employee-board-status ${
-                        allowed ? "allowed" : "restricted"
-                      }`}
-                    >
-                      {!hasPermissionData
-                        ? "Not recorded"
-                        : allowed
-                        ? "Allowed"
-                        : "Restricted"}
-                    </span>
+                    <span className="employee-board-status allowed">Assigned team</span>
                   </div>
-                );
-              })}
-
-              {!boards.length && (
-                <p className="team-muted">
-                  No task boards available.
-                </p>
-              )}
-            </div>
+                ))}
+              </div>
+            ) : <p className="team-muted">No team board available.</p>}
           </div>
 
           {/* ASSIGNED TASK LIST */}

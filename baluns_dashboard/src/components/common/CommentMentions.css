@@ -1,0 +1,23 @@
+.detail-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 8px 10px; border-bottom: 1px solid #f1e1e7; background: #fff8fb; }
+.detail-toolbar button { min-width: 34px; padding: 6px 9px; border: 0; border-radius: 7px; background: transparent; color: #71314d; font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; }
+.detail-toolbar button:hover { background: #f4dbe5; }
+.detail-toolbar button:disabled { opacity: .5; cursor: default; }
+.comment-mention-input .detail-toolbar { border: 1px solid var(--border); border-radius: 9px 9px 0 0; }
+.comment-mention-input .pd-textarea { border-top: 0; border-radius: 0 0 9px 9px; }
+.comment-mention-input .pd-textarea:focus { outline: none; box-shadow: inset 0 0 0 1px var(--burgundy-500); }
+.comment-mention-input :is(ul, ol) { padding-inline-start: 22px; }
+.comment-mention-input { width: 100%; }
+.comment-mention-input [contenteditable] { min-height: 64px; box-sizing: border-box; white-space: pre-wrap; overflow-wrap: anywhere; }
+.comment-mention-input [contenteditable]:empty::before { content: attr(data-placeholder); color: var(--grey-500); pointer-events: none; }
+.comment-mention-input [aria-disabled="true"] { opacity: .65; }
+.comment-mention-menu { padding: 5px; max-height: 205px; overflow: auto; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--grey-900); }
+.comment-mention-menu button { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 6px 8px; text-align: left; border-radius: 5px; font-size: 13px; }
+.comment-mention-menu button[aria-selected="true"] { background: var(--grey-100); }
+.comment-mention-menu span, .comment-mention-menu p { color: var(--grey-500); font-size: 12px; }
+.comment-mention-menu p { padding: 5px 8px; margin: 0; }
+[data-mention-id] { color: #8c174a; background: #fbeaf0; border-radius: 4px; padding-inline: 3px; }
+:root[data-theme="dark"] [data-mention-id] { color: #f3a0bc; background: #443044; }
+.comment-mention-body { overflow-wrap: anywhere; white-space: pre-wrap; }
+.comment-mention-body > :first-child { margin-top: 0; }
+.comment-mention-body > :last-child { margin-bottom: 0; }
+.comment-mention-body :is(ul, ol) { padding-inline-start: 22px; }

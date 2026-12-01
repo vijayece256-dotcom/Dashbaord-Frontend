@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import {
@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 
-import { descriptionToText, countImages } from "../../utils/richText.js";
+import { countImages } from "../../utils/richText.js";
 
 import "./TaskCard.css";
 
@@ -38,6 +38,8 @@ function avatarColors(name = "") {
   return AVATAR_COLORS[hash % AVATAR_COLORS.length];
 }
 
+export const TASK_DRAG_TYPE = "application/x-baluns-task";
+
 export default function TaskCard({
   task,
   onDelete,
@@ -48,10 +50,10 @@ export default function TaskCard({
   tint,          // column colour, used to tint the card
   statusLabel,   // column title, shown as the status pill
 }) {
+  const didDrag = useRef(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
 
   const endDate = task.endDate || task.dueDate;
-  const description = descriptionToText(task.description);
   const imageCount = countImages(task.description);
   const commentCount = (task.comments || []).length;
   const taskNumber = task.ticketId || (task.taskNumber == null ? "#---" : "#" + String(task.taskNumber).padStart(3, "0"));
@@ -96,15 +98,19 @@ export default function TaskCard({
   return (
     <>
       <div
-        className="task-card"
+        className={onOpen ? "task-card task-card-openable" : "task-card"}
         style={tint ? { "--tint": tint } : undefined}
         draggable={canDrag && !showDeleteModal}
-        onDoubleClick={onOpen}
+        onPointerDown={() => { didDrag.current = false; }}
+        onClick={onOpen ? (event) => {
+          if (!didDrag.current && event.detail <= 1 && !showDeleteModal) onOpen();
+        } : undefined}
         onDragStart={
           !canDrag
             ? undefined
             : (event) => {
-                event.dataTransfer.setData("text/plain", String(task.id));
+                didDrag.current = true;
+                event.dataTransfer.setData(TASK_DRAG_TYPE, String(task.id));
                 event.dataTransfer.effectAllowed = "move";
               }
         }
@@ -121,7 +127,6 @@ export default function TaskCard({
                 type="button"
                 className="task-delete"
                 onClick={openDeleteModal}
-                onDoubleClick={(event) => event.stopPropagation()}
                 aria-label={`Delete ${task.title}`}
                 title="Delete task"
               >
@@ -132,9 +137,15 @@ export default function TaskCard({
         </div>
 
         {/* TITLE */}
-        <h4 className="task-title">{task.title}</h4>
-
-        {description && <p className="task-desc">{description}</p>}
+        <h4 className="task-title">
+          {onOpen ? (
+            <span role="button" tabIndex={0} className="task-title-open" onKeyDown={(event) => {
+              if (event.key !== "Enter" && event.key !== " ") return;
+              event.preventDefault();
+              if (!event.repeat && !showDeleteModal) onOpen();
+            }}>{task.title}</span>
+          ) : task.title}
+        </h4>
 
         {/* CHIPS */}
         <div className="task-chips">

@@ -30,7 +30,7 @@ const PRIORITIES = [
   { label: "Low", value: "low" },
   { label: "Medium", value: "medium" },
   { label: "High", value: "high" },
-  { label: "Urgent", value: "urgent" },
+
 ];
 
 export default function BoardPage() {
@@ -194,7 +194,7 @@ export default function BoardPage() {
     <div className="board-page">
       <PageHeader
         title={board.name}
-        subtitle={`${(board.tasks || []).length} tasks. Drag a card to change its status, double-click to open it.`}
+        subtitle={`${board.tasks.length} tasks. ${canWrite ? "Click a card to open it or drag it to change its status." : "Click a card to open it."}`}
       >
         <div className="board-toolbar">
           <SearchInput
@@ -340,8 +340,8 @@ export default function BoardPage() {
         </div>
       </PageHeader>
 
-      {board.isTeamBoard && tasksLoading && <p role="status">Loading tasks…</p>}
-      {openingTask && <p role="status">Loading task details…</p>}
+      {/* {board.isTeamBoard && tasksLoading && <p role="status">Loading tasks…</p>}
+      {openingTask && <p role="status">Loading task details…</p>} */}
       {(actionError || (board.isTeamBoard && tasksError)) && (
         <p role="alert">{actionError || tasksError} {!actionError && <button type="button" onClick={reloadTasks}>Retry</button>}</p>
       )}
@@ -360,7 +360,10 @@ export default function BoardPage() {
                 column.id
               );
             })}
-            onDropTask={canWrite ? (taskId, status) => runAction(() => moveTask(board.id, taskId, status)) : undefined}
+            onDropTask={canWrite ? (taskId, status) => {
+              const task = board.tasks.find((item) => item.id === taskId);
+              if (task && task.status !== status) return runAction(() => moveTask(board.id, taskId, status));
+            } : undefined}
             onDeleteTask={canWrite ? handleDelete : undefined}
             onOpenTask={handleOpen}
           />

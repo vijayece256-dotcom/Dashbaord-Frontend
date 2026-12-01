@@ -4,6 +4,7 @@ import {
   useContext,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -244,7 +245,34 @@ export function BoardsProvider({ children }) {
 
   const visibleTaskState = taskState?.session.token === token && taskState?.session.allTasks === allTasks && !user?.mustChangePassword
     ? taskState : null;
-  const serverTasks = visibleTaskState?.tasks ?? [];
+  const startDateKey = user?.id ? "baluns_task_start_dates:" + user.id : null;
+  const [savedStartDates, setSavedStartDates] = useState(null);
+  const startDates = useMemo(() => {
+    if (!startDateKey) return {};
+    if (savedStartDates?.key === startDateKey) return savedStartDates.dates;
+    try {
+      return JSON.parse(localStorage.getItem(startDateKey) || "{}") || {};
+    } catch {
+      return {};
+    }
+  }, [savedStartDates, startDateKey]);
+
+  useEffect(() => {
+    if (!savedStartDates || savedStartDates.key !== startDateKey) return;
+    try {
+      localStorage.setItem(startDateKey, JSON.stringify(savedStartDates.dates));
+    } catch {
+      // The confirmed update remains available in memory for this session.
+    }
+  }, [savedStartDates, startDateKey]);
+
+  const [pendingMoves, setPendingMoves] = useState(null);
+  const moves = pendingMoves?.token === token ? pendingMoves.tasks : null;
+  const serverTasks = useMemo(() => (visibleTaskState?.tasks ?? []).map((task) => {
+    const status = moves?.[task.id]?.status ?? task.status;
+    const startDate = task.startDate || startDates[task.id] || "";
+    return status === task.status && startDate === task.startDate ? task : { ...task, status, startDate };
+  }), [visibleTaskState?.tasks, startDates, moves]);
   const tasksLoading = Boolean(token && !user?.mustChangePassword && (!visibleTaskState || visibleTaskState.loading));
   const tasksError = visibleTaskState?.error ?? "";
 
@@ -252,7 +280,8 @@ export function BoardsProvider({ children }) {
     if (!boardTeams.some((team) => team.id === boardId) && !serverTasks.some((task) => task.id === taskId)) {
       return localBoards.find((board) => board.id === boardId)?.tasks.find((task) => task.id === taskId);
     }
-    return normalizeTask(await taskRequest(token, "/" + encodeURIComponent(taskId), { signal }));
+    const task = normalizeTask(await taskRequest(token, "/" + encodeURIComponent(taskId), { signal }));
+    return { ...task, status: moves?.[taskId]?.status ?? task.status, startDate: task.startDate || startDates[taskId] || "" };
   };
 
   const mutateTask = (mutation) => {
@@ -473,15 +502,23 @@ const deleteBoard = (boardId) => {
     taskId,
     changes
   ) => {
-    if (boardTeams.some((team) => team.id === boardId)) {
+    if (boardTeams.some((team) => team.id === boardId) || serverTasks.some((task) => task.id === taskId)) {
       return mutateTask(async (session) => {
         const path = "/" + encodeURIComponent(taskId);
         const current = normalizeTask(await taskRequest(token, path, { signal: session.signal }));
-        return taskRequest(token, path, {
+        const next = { ...current, startDate: current.startDate || startDates[taskId], ...changes, teamId: boardId };
+        const result = await taskRequest(token, path, {
           method: "PUT",
-          body: { ...taskInput({ ...current, ...changes, teamId: boardId }), ...(changes.reporterId && { reporterId: changes.reporterId }) },
+          body: { ...taskInput(next), ...(changes.reporterId && { reporterId: changes.reporterId }) },
           signal: session.signal,
         });
+        if (changes.startDate && startDateKey && !session.signal.aborted) {
+          setSavedStartDates((previous) => ({
+            key: startDateKey,
+            dates: { ...(previous?.key === startDateKey ? previous.dates : startDates), [taskId]: changes.startDate },
+          }));
+        }
+        return result;
       });
     }
     const {
@@ -506,14 +543,27 @@ const deleteBoard = (boardId) => {
   // MOVE TASK
   // -----------------------------------------
 
-  const moveTask = (
-    boardId,
-    taskId,
-    status
-  ) => {
-    return updateTask(boardId, taskId, {
-      status,
-    });
+  const moveTask = async (boardId, taskId, status) => {
+    const serverTask = serverTasks.find((task) => task.id === taskId);
+    if (!serverTask) return updateTask(boardId, taskId, { status });
+    if (!isAdmin) throw new Error("Admin access is required.");
+
+    const move = { status };
+    setPendingMoves((previous) => ({
+      token,
+      tasks: { ...(previous?.token === token ? previous.tasks : {}), [taskId]: move },
+    }));
+
+    try {
+      return await updateTask(boardId, taskId, { status });
+    } finally {
+      setPendingMoves((previous) => {
+        if (previous?.token !== token || previous.tasks[taskId] !== move) return previous;
+        const tasks = { ...previous.tasks };
+        delete tasks[taskId];
+        return { token, tasks };
+      });
+    }
   };
 
   // -----------------------------------------

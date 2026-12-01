@@ -29,9 +29,6 @@
 .detail-add:hover, .detail-comment-edit:hover { background: #fce7ef; }
 .detail-editor-shell { overflow: hidden; border: 1px solid #ebcfda; border-radius: 16px; background: rgba(255,255,255,.75); transition: border-color .2s, box-shadow .2s; }
 .detail-editor-shell:focus-within { border-color: #b84975; box-shadow: 0 0 0 3px #f8e1eb; }
-.detail-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 8px 10px; border-bottom: 1px solid #f1e1e7; background: #fff8fb; }
-.detail-toolbar button { min-width: 34px; padding: 6px 9px; border: 0; border-radius: 7px; background: transparent; color: #71314d; font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; }
-.detail-toolbar button:hover { background: #f4dbe5; }
 .rich-editor { min-height: 150px; padding: 15px 17px; border: 0; outline: 0; background: transparent; font-size: 14px; line-height: 1.7; word-break: break-word; }
 .rich-editor:focus { outline: 0; }
 .rich-editor:empty::before { content: attr(data-placeholder); color: #a28a95; pointer-events: none; }
@@ -50,7 +47,8 @@
 .detail-comment-meta span { margin: 0; color: #9b8490; font-size: 12px; }
 .detail-edited { font-style: italic; }
 .detail-comment-text { margin-top: 6px; font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
-.detail-comment-edit { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; padding: 5px 10px; border-radius: 999px; color: #8b1749; font-size: 12px; cursor: pointer; }
+.detail-comment-tools { display: flex; align-items: center; gap: 2px; margin-inline-start: auto; }
+.detail-comment-edit { display: inline-flex; align-items: center; gap: 4px; padding: 5px 6px; border-radius: 6px; color: #8b1749; font-size: 12px; cursor: pointer; }
 .detail-edit-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 9px; }
 .detail-edit-actions .modal-btn { min-height: 35px; }
 .detail-card { margin-top: 18px; overflow: hidden; border: 1px solid #eed8e0; border-radius: 18px; background: #fffafb; box-shadow: 0 10px 30px rgba(94,25,55,.04); }

@@ -112,11 +112,11 @@
     color: #680f35;
   }
   
-  .employee-task-stat.progress {
+  .employee-task-stat.employee-task-stat-in-progress {
     background: #eef3ff;
   }
   
-  .employee-task-stat.progress strong {
+  .employee-task-stat.employee-task-stat-in-progress strong {
     color: #4169c1;
   }
   
@@ -136,6 +136,16 @@
     color: #b67b29;
   }
   
+  :root[data-theme="dark"] .employee-task-stat { background: #392b42; }
+  :root[data-theme="dark"] .employee-task-stat span { color: #e3dbea; }
+  :root[data-theme="dark"] .employee-task-stat strong { color: #f3a0bc; }
+  :root[data-theme="dark"] .employee-task-stat.employee-task-stat-in-progress { background: #263955; }
+  :root[data-theme="dark"] .employee-task-stat.employee-task-stat-in-progress strong { color: #b3ceff; }
+  :root[data-theme="dark"] .employee-task-stat.completed { background: #263e37; }
+  :root[data-theme="dark"] .employee-task-stat.completed strong { color: #a8e6b9; }
+  :root[data-theme="dark"] .employee-task-stat.pending { background: #473527; }
+  :root[data-theme="dark"] .employee-task-stat.pending strong { color: #ffce92; }
+
   /* =========================================
      FEATURE PERMISSION TABLE
   ========================================= */

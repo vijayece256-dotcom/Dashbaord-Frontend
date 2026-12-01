@@ -16,6 +16,13 @@ function parseDate(value) {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
+function openingMonth(initial, minDate, maxDate) {
+  const key = dateKey(initial);
+  const inRange = (minDate && key < minDate ? parseDate(minDate) :
+    maxDate && key > maxDate ? parseDate(maxDate) : initial) || initial;
+  return new Date(inRange.getFullYear(), inRange.getMonth(), 1);
+}
+
 function dateLabel(date) {
   return new Intl.DateTimeFormat(undefined, {
     month: "short",
@@ -108,8 +115,7 @@ export default function DatePicker({
   }, [open]);
 
   const openCalendar = () => {
-    const initial = selectedDate || new Date();
-    setMonth(new Date(initial.getFullYear(), initial.getMonth(), 1));
+    setMonth(openingMonth(new Date(), minDate, maxDate));
     setPosition(null);
     setOpen(true);
   };
@@ -122,10 +128,17 @@ export default function DatePicker({
   };
 
   const today = dateKey(new Date());
-  const monthTitle = new Intl.DateTimeFormat(undefined, {
-    month: "long",
-    year: "numeric",
-  }).format(month);
+  const todayOutOfRange = (minDate && today < minDate) || (maxDate && today > maxDate);
+  const currentYear = new Date().getFullYear();
+  const year = month.getFullYear();
+  const minYear = Math.min(1900, currentYear, year, selectedDate?.getFullYear() ?? year, parseDate(minDate)?.getFullYear() ?? year);
+  const maxYear = Math.max(2100, currentYear, year, selectedDate?.getFullYear() ?? year, parseDate(maxDate)?.getFullYear() ?? year);
+  const firstDay = dateKey(month);
+  const lastDay = dateKey(new Date(year, month.getMonth() + 1, 0));
+  const outsideRange = (minDate && lastDay < minDate) || (maxDate && firstDay > maxDate);
+  const changeMonth = (nextYear, nextMonth) => {
+    setMonth(new Date(nextYear, nextMonth, 1));
+  };
 
   return (
     <div
@@ -168,7 +181,22 @@ export default function DatePicker({
             >
               <ChevronLeft size={18} />
             </button>
-            <strong>{monthTitle}</strong>
+            <div className="date-picker-month-year">
+              <select aria-label="Month" value={month.getMonth()}
+                onChange={(event) => changeMonth(year, Number(event.target.value))}>
+                {Array.from({ length: 12 }, (_, index) => {
+                  const date = new Date(year, index, 1);
+                  return <option key={index} value={index}>
+                    {new Intl.DateTimeFormat(undefined, { month: "long" }).format(date)}
+                  </option>;
+                })}
+              </select>
+              <select aria-label="Year" value={year}
+                onChange={(event) => changeMonth(Number(event.target.value), month.getMonth())}>
+                {Array.from({ length: Math.max(0, maxYear - minYear + 1) }, (_, index) => minYear + index)
+                  .map((option) => <option key={option} value={option}>{option}{option === currentYear ? " (current)" : ""}</option>)}
+              </select>
+            </div>
             <button
               type="button"
               className="date-picker-nav"
@@ -208,9 +236,20 @@ export default function DatePicker({
             })}
           </div>
 
+          {outsideRange && (
+            <p className="date-picker-range-hint">
+              {maxDate && firstDay > maxDate
+                ? "Choose a date on or before " + dateLabel(parseDate(maxDate)) + "."
+                : "Choose a date on or after " + dateLabel(parseDate(minDate)) + "."}
+            </p>
+          )}
           <div className="date-picker-footer">
-            <button type="button" className="date-picker-text-btn" onClick={() => selectDate(new Date())}>
-              Today
+            <button type="button" className="date-picker-text-btn" onClick={() => {
+              const now = new Date();
+              if (todayOutOfRange) changeMonth(now.getFullYear(), now.getMonth());
+              else selectDate(now);
+            }}>
+              {todayOutOfRange ? "Current month" : "Today"}
             </button>
             {value && (
               <button type="button" className="date-picker-text-btn" onClick={() => { onChange?.(""); setOpen(false); }}>

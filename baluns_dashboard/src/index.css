@@ -480,7 +480,9 @@ body,
 /* Dashboard: hold-project panel and its list state. */
 :root[data-theme="dark"] .content .hold {
   --h-ink: #f4f1f8;
-  --h-muted: #bbb7cb;
+  --h-muted: #cbc6d9;
+  --h-purple: #dfc8ff;
+  --h-indigo: #c4bbff;
   background: #252538;
   color: #f4f1f8;
   border-color: #49475e;
@@ -518,6 +520,15 @@ body,
 :root[data-theme="dark"] .content .hold-details {
   border-color: #49475e;
 }
+
+:root[data-theme="dark"] .content .hold-days { background: #493862; }
+:root[data-theme="dark"] .content .hold-chips .chip { color: var(--h-ink); }
+:root[data-theme="dark"] .content .hold-chips .chip-total { background: #36314e; border-color: #585174; }
+:root[data-theme="dark"] .content .hold-chips .chip-progress { background: #263955; border-color: #405a7e; }
+:root[data-theme="dark"] .content .hold-chips .chip-progress svg { color: #a3c9ff; }
+:root[data-theme="dark"] .content .hold-chips .chip-done { background: #263e37; border-color: #426657; }
+:root[data-theme="dark"] .content .hold-chips .chip-done svg { color: #9be0ba; }
+:root[data-theme="dark"] .content .dash-stats .stat-card-icon { background: #422f49; color: #f3a0bc; }
 
 /* Project and task lists: include fixed footer rows and sticky table heads. */
 :root[data-theme="dark"] .content :is(

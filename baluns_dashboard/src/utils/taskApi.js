@@ -26,6 +26,7 @@ export function normalizeTask(raw) {
     reporter: personName(raw.reporterDetails),
     reporterId: raw.reporterDetails?._id ?? raw.reporterId ?? "",
     createdAt: raw.createdAt,
+    startDate: raw.startDate?.slice(0, 10) || "",
     dueDate,
     endDate: dueDate,
     comments: (raw.comments ?? []).map(normalizeTaskComment),
@@ -44,10 +45,12 @@ export function taskInput(task) {
   if (!task.description?.trim()) throw new Error("Enter a task description.");
   if (task.description.trim().length > 5000) throw new Error("Task descriptions must be 5,000 characters or fewer.");
   if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(task.dueDate || "")) throw new Error("Select a due date.");
+  if (task.startDate && !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(task.startDate)) throw new Error("Select a valid start date.");
   if (status !== "New" && !task.employeeId) throw new Error("Assign an employee before changing the task status.");
   return {
     title: task.title, description: task.description, projectId: task.projectId,
     priority: priorities[task.priority], dueDate: task.dueDate.split("-").reverse().join("-"), status,
+    ...(task.startDate && { startDate: task.startDate.split("-").reverse().join("-") }),
     ...(task.employeeId && { employeeId: task.employeeId }),
     ...(task.teamId && { teamId: task.teamId }),
   };
