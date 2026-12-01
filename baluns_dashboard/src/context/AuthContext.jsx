@@ -4,15 +4,10 @@ import { jwtDecode } from "jwt-decode";
 const AuthContext = createContext(null);
 const SESSION_KEY = "baluns_auth_session";
 
-const REFRESH_BEFORE_MS = 60 * 1000; // refresh 1 minute before the token expires
-const RETRY_MS = 15 * 1000; // after a network hiccup, try again in 15 seconds
-
 function loadSession() {
   try {
     const saved = JSON.parse(localStorage.getItem(SESSION_KEY));
     if (!saved?.token) return null;
-    // An expired refresh token means the person has to sign in again
-    if (saved.refreshExpiresAt && new Date(saved.refreshExpiresAt) < new Date()) return null;
     return saved;
   } catch {
     return null;
@@ -30,121 +25,97 @@ const nameFromEmail = (email) =>
 
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(loadSession);
-  const [retryTick, setRetryTick] = useState(0);
   const [serverStatus, setServerStatus] = useState("checking");
-
-  const checkServer = useCallback(async (showChecking = false) => {
-    if (showChecking) setServerStatus("checking");
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
-    try {
-      const response = await fetch(`${API_BASE_URL}/healthCheck`, {
-        cache: "no-store",
-        signal: controller.signal,
-      });
-      if (!response.ok) throw new Error("Server health check failed.");
-      setServerStatus("online");
-      return true;
-    } catch {
-      setSession(null);
-      setServerStatus("offline");
-      return false;
-    } finally {
-      clearTimeout(timeout);
-    }
-  }, []);
-
-  useEffect(() => {
-    checkServer();
-    const timer = setInterval(() => checkServer(), 15000);
-    return () => clearInterval(timer);
-  }, [checkServer]);
-
   const sessionRef = useRef(session);
   sessionRef.current = session;
-  const refreshing = useRef(false); // rotation means only one refresh may run at a time
+  const refreshRequest = useRef(null);
 
   useEffect(() => {
     if (session) localStorage.setItem(SESSION_KEY, JSON.stringify(session));
     else localStorage.removeItem(SESSION_KEY);
   }, [session]);
 
-  // ---------- Refresh ----------
-
-  const refresh = async () => {
+  const refreshIfExpired = useCallback(() => {
     const current = sessionRef.current;
-    if (!current || refreshing.current) return;
-
-    refreshing.current = true;
-    try {
-      const response = await fetch(`${API_BASE_URL}/v1/auth/refresh`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refreshtoken: current.refreshToken }),
-      });
-
-      // The refresh token is no longer valid: sign out
-      if (response.status === 401 || response.status === 403) {
-        setSession(null);
-        return;
-      }
-
-      // Server trouble: keep the session and try again shortly
-      if (!response.ok) {
-        setRetryTick((n) => n + 1);
-        return;
-      }
-
-      const data = await response.json();
-      const decoded = jwtDecode(data.token);
-
-setSession((prev) =>
-  prev && {
-    ...prev,
-    token: data.token,
-    refreshToken: data.refreshtoken ?? prev.refreshToken,
-    expiresAt: data.expiresAt ?? prev.expiresAt,
-    refreshExpiresAt:
-      data.refreshExpiresAt ?? prev.refreshExpiresAt,
-    user: {
-      ...prev.user,
-      role: decoded.userType ?? "user",
-    },
-  }
-);
-    } catch {
-      setRetryTick((n) => n + 1); // offline: try again shortly
-    } finally {
-      refreshing.current = false;
-    }
-  };
-
-  // Schedule the next refresh from the real expiry time
-  useEffect(() => {
-    if (!session?.expiresAt) return;
-
-    if (session.refreshExpiresAt && new Date(session.refreshExpiresAt) < new Date()) {
-      setSession(null);
+    if (!current || Date.parse(current.expiresAt) > Date.now()) return;
+    if (refreshRequest.current?.session === current) return refreshRequest.current.promise;
+    if (!current.refreshToken) {
+      setSession((previous) => previous === current ? null : previous);
       return;
     }
 
-    const msLeft = new Date(session.expiresAt).getTime() - Date.now();
-    const delay = Math.max(msLeft - REFRESH_BEFORE_MS, retryTick ? RETRY_MS : 0);
+    const promise = (async () => {
+      try {
+        const response = await fetch(API_BASE_URL + "/v1/auth/refresh", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refreshtoken: current.refreshToken }),
+        });
+        if (response.status === 401 || response.status === 403) {
+          setSession((previous) => previous === current ? null : previous);
+          return;
+        }
+        if (!response.ok) return;
 
-    const timer = setTimeout(refresh, delay);
+        const data = await response.json();
+        const decoded = jwtDecode(data.token);
+        setSession((previous) => previous === current ? {
+          ...previous,
+          token: data.token,
+          refreshToken: data.refreshtoken ?? previous.refreshToken,
+          expiresAt: data.expiresAt,
+          refreshExpiresAt: data.refreshExpiresAt ?? previous.refreshExpiresAt,
+          user: { ...previous.user, role: decoded.userType ?? previous.user.role },
+        } : previous);
+      } catch {
+        // A health check or returning to the tab can retry after a network failure.
+      } finally {
+        if (refreshRequest.current?.session === current) refreshRequest.current = null;
+      }
+    })();
+    refreshRequest.current = { session: current, promise };
+    return promise;
+  }, []);
+
+  const checkServer = useCallback(async (showChecking = false) => {
+    if (showChecking) setServerStatus("checking");
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      const response = await fetch(API_BASE_URL + "/healthCheck", { cache: "no-store", signal: controller.signal });
+      if (!response.ok) throw Error("Server health check failed.");
+    } catch {
+      setServerStatus("offline");
+      return false;
+    } finally {
+      clearTimeout(timeout);
+    }
+    await refreshIfExpired();
+    setServerStatus("online");
+    return true;
+  }, [refreshIfExpired]);
+
+  useEffect(() => {
+    void checkServer();
+    const timer = setInterval(checkServer, 15000);
+    return () => clearInterval(timer);
+  }, [checkServer]);
+
+  useEffect(() => {
+    if (!session?.expiresAt || serverStatus !== "online") return;
+    const expiry = Date.parse(session.expiresAt);
+    if (!Number.isFinite(expiry)) return;
+    const timer = setTimeout(refreshIfExpired, Math.max(0, expiry - Date.now()));
     return () => clearTimeout(timer);
-  }, [session?.expiresAt, retryTick]);
+  }, [session?.expiresAt, serverStatus, refreshIfExpired]);
 
-  // Timers pause while a laptop sleeps or a tab is hidden, so check again on return
   useEffect(() => {
     const onVisible = () => {
-      const current = sessionRef.current;
-      if (document.visibilityState !== "visible" || !current?.expiresAt) return;
-      if (new Date(current.expiresAt).getTime() - Date.now() < REFRESH_BEFORE_MS) refresh();
+      if (document.visibilityState === "visible") void refreshIfExpired();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
-  }, []);
+  }, [refreshIfExpired]);
 
   // ---------- Sign in / out ----------
 
