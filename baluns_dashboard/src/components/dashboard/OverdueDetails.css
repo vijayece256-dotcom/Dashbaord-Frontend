@@ -1,0 +1,46 @@
+.overdue-details-card {
+  display: flex;
+  flex: 0 0 250px;
+  flex-direction: column;
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.overdue-table-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.overdue-table-scroll .table-wrap { overflow-x: auto; }
+.overdue-table-scroll .table { min-width: 760px; table-layout: fixed; font-size: 13px; }
+.overdue-table-scroll .table th {
+  padding: 10px 12px;
+  border-bottom: 1px solid #e5e3e8;
+  color: var(--grey-700, #45404a);
+  font-size: 12px;
+  font-weight: 600;
+}
+.overdue-table-scroll .table td {
+  padding: 8px 12px;
+  border-bottom: 1px solid #eceaf0;
+  vertical-align: middle;
+}
+.overdue-table-scroll .table tbody tr:last-child td { border-bottom: 0; }
+.overdue-table-scroll .table-row-click { cursor: pointer; transition: background-color 120ms ease; }
+.overdue-table-scroll .table-row-click:hover { background: #f8f5f8; }
+.overdue-table-scroll .table-row-click:focus-visible { outline: 2px solid var(--burgundy-500); outline-offset: -2px; }
+
+.overdue-task-name { display: flex; flex-direction: column; gap: 2px; white-space: normal; }
+.overdue-task-name strong { color: var(--grey-900, #282431); font-size: 13px; font-weight: 550; }
+.overdue-task-name small { color: var(--grey-500); font-size: 10px; }
+.overdue-type { color: var(--grey-500); text-transform: capitalize; }
+.overdue-status-cell { display: flex; align-items: center; gap: 8px; }
+.overdue-status-pill { padding: 4px 10px; border-radius: 999px; color: #8e3441; background: #f6dfe2; font-size: 11px; font-weight: 500; }
+.overdue-status-cell small { color: var(--grey-500); font-size: 10px; }
+
+.overdue-message { margin: 0; color: var(--grey-500); font-size: 13px; }
+.overdue-error { color: var(--burgundy-700); }

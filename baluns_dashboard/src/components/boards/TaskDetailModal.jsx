@@ -91,15 +91,18 @@ const initialsOf = (name) =>
   (name || "").split(" ").filter(Boolean).map((n) => n[0]).join("").slice(0, 2).toUpperCase() || "?";
 
 export default function TaskDetailModal({ task, onUpdate, onAddComment, onEditComment, onDeleteComment, onClose, canEdit = true }) {
+  const taskIdentifier = task.ticketId || (task.taskNumber == null ? "" : "#" + String(task.taskNumber).padStart(3, "0"));
+  const taskTitle = [taskIdentifier, task.title].filter(Boolean).join(" | ");
   const { user: currentUser, isAdmin } = useAuth();
   const { projects = [] } = useProjects();
   const { boards = [], rememberTaskComments, updateTask } = useBoards();
   const { employees: accountEmployees } = useEmployees();
   const [saveError, setSaveError] = useState("");
   const serverTask = task.isServerTask;
-  const [updatedReporterId, setUpdatedReporterId] = useState(null);
+  const [updatedStatus, setUpdatedStatus] = useState(null);
   const [updatedDates, setUpdatedDates] = useState({});
   const canEditTaskFields = canEdit || (serverTask && isAdmin);
+  const canEditStatusAndStart = canEditTaskFields || Boolean(serverTask && currentUser);
   const canComment = Boolean(serverTask ? currentUser : onAddComment && canEdit);
   const apiComments = useComments("task", serverTask ? task.id : null);
   const loadedComments = apiComments.comments;
@@ -114,36 +117,10 @@ const employees = useMemo(
   () => serverTask ? accountEmployees.filter((employee) => employee.isActive !== false) : generateDummyEmployees(boards),
   [accountEmployees, boards, serverTask]
 );
-  const linkedProject = projects.find((p) => String(p.id) === String(task.projectId));
-  const projectName = linkedProject?.name || task.project || "";
-  const boardProjects = projects.filter((project) => {
-    if (!task.boardId) return true;
-    const idOf = (value) =>
-      value && typeof value === "object"
-        ? value._id ?? value.id ?? value.teamId
-        : value;
-    const teamIds = [
-      project.boardId,
-      project.teamId,
-      ...(Array.isArray(project.teamIds) ? project.teamIds : []),
-      project.assignedTeamId,
-    ].flat().map(idOf).filter(Boolean);
-    return teamIds.some((id) => String(id) === String(task.boardId));
-  });
-
-  const projectOptions = [
-    {
-      id: "",
-      title: "Select project",
-      color: "#a5a0a5",
-    },
-    ...boardProjects.map((project) => ({
-      id: String(project.id),
-      title: project.name,
-      color: "#82143c",
-    })),
-  ];
-
+  const linkedProject = projects.find((project) => String(project.id) === String(task.projectId));
+  const projectName = task.project || linkedProject?.name;
+  const projectCode = task.projectCode || linkedProject?.projectCode || linkedProject?.productCode || linkedProject?.projectID;
+  const projectLabel = [projectCode, projectName].filter(Boolean).join(" - ");
 
   const employeeOption = (employee) => ({
     id: String(employee.id ?? employee.empId),
@@ -163,38 +140,23 @@ const employees = useMemo(
 
 
 
-  // Include the currently selected project even if
-  // its boardId is missing or different.
-  if (
-    linkedProject &&
-    !projectOptions.some(
-      (option) =>
-        option.id === String(linkedProject.id)
-    )
-  ) {
-    projectOptions.push({
-      id: String(linkedProject.id),
-      title: linkedProject.name,
-      color: "#82143c",
-    });
-  }
-
   const [initialHtml] = useState(() => toEditorHtml(task.description || ""));
   const [assignee, setAssignee] = useState(task.assignee || "");
-  const [reporter, setReporter] = useState(task.reporter || task.createdBy || "");
   const selectedAssignee = findEmployee(assignee);
-  const selectedReporter = findEmployee(reporter);
   const teamId = task.boardId ?? boards.find((board) => board.tasks.some((item) => item.id === task.id))?.id;
   const teamEmployees = employees.filter((employee) => teamId && String(employee.teamId) === String(teamId));
-  const assigneeValue = serverTask ? task.employeeId : String(selectedAssignee?.id ?? selectedAssignee?.empId ?? "");
+  const assigneeValue = serverTask
+    ? task.employeeId || (task.assignee ? "current-assignee" : "")
+    : String(selectedAssignee?.id ?? selectedAssignee?.empId ?? "");
   const teamOptions = teamEmployees.map(employeeOption);
   const findTeamEmployee = (id) => teamEmployees.find((employee) => String(employee.id ?? employee.empId) === String(id));
   const unassigned = { id: "", title: "Unassigned", color: "#a5a0a5", showAsChip: true };
-  const assigneeOptions = [unassigned, ...teamOptions];
+  const assigneeOptions = [unassigned, ...teamOptions.map((option) =>
+    serverTask && option.id === String(assigneeValue) && task.assignee
+      ? { ...option, title: task.assignee, subtitle: undefined }
+      : option)];
   const assigneeFallback = assigneeValue ? { title: task.assignee || assignee || "Assigned employee" } : undefined;
-  const reporterValue = serverTask ? updatedReporterId ?? task.reporterId : String(selectedReporter?.id ?? selectedReporter?.empId ?? "");
-  const reporterOptions = serverTask ? teamOptions : [unassigned, ...teamOptions];
-  const reporterFallback = { title: reporterValue ? task.reporter || reporter || "Current reporter" : "Select reporter" };
+  const reporterName = task.reporter || task.createdBy || (task.reporterId && findEmployee(task.reporterId)?.name);
   const [comment, setComment] = useState("");
   const [editingId, setEditingId] = useState(null);
   const [editText, setEditText] = useState("");
@@ -212,7 +174,7 @@ const employees = useMemo(
     setSaveError("");
     try {
       if (onUpdate) await onUpdate(changes);
-      else await updateTask(task.boardId, task.id, changes);
+      else await updateTask(task.boardId, task.id, changes, { serverTask });
       return true;
     } catch (error) {
       setSaveError(error.message);
@@ -221,13 +183,13 @@ const employees = useMemo(
   };
 
   // What is typed so far, and what is already saved
-  const draft = useRef({ description: initialHtml, assignee: task.assignee || "", reporter: task.reporter || task.createdBy || "" });
+  const draft = useRef({ description: initialHtml, assignee: task.assignee || "" });
   const saved = useRef({ ...draft.current });
   const pendingSave = useRef(null);
 
   const flush = () => {
     const changes = {};
-    for (const key of ["description", "assignee", "reporter"]) {
+    for (const key of ["description", "assignee"]) {
       let value = draft.current[key];
       if (key !== "description") value = value.trim();
       if (value !== saved.current[key]) changes[key] = value;
@@ -388,7 +350,7 @@ const employees = useMemo(
   const startDate = updatedDates.startDate ?? (task.startDate || "");
   const endDate = updatedDates.endDate ?? (task.endDate || task.dueDate || "");
   const saveDates = async (changes) => {
-    if (await updateRef.current(changes) && !onUpdate) {
+    if (await updateRef.current(changes)) {
       setUpdatedDates((dates) => ({ ...dates, ...changes }));
     }
   };
@@ -415,7 +377,7 @@ const employees = useMemo(
     >
       <div className="modal task-modal" role="dialog" aria-modal="true" aria-labelledby="task-detail-title">
         <header className="detail-header">
-          <h2 className="detail-title" id="task-detail-title" title={task.title}>{task.title}</h2>
+          <h2 className="detail-title" id="task-detail-title" title={taskTitle}>{taskTitle}</h2>
           <button type="button" className="modal-close detail-close" onClick={close} aria-label="Close">
             <X size={18} />
           </button>
@@ -424,51 +386,53 @@ const employees = useMemo(
         <div className="task-modal-scroll">
           <div className="detail-layout">
             <div className="detail-main">
-              <div className="detail-section-head">
-                <span className="modal-label">Description</span>
-                {canEdit && !serverTask && (
-                  <button className="detail-add" onClick={() => fileRef.current.click()}>
-                    <ImagePlus size={15} /> Add image
-                  </button>
-                )}
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  hidden
-                  onChange={(e) => {
-                    addImages([...e.target.files]);
-                    e.target.value = "";
-                  }}
-                />
-              </div>
+              <div className="detail-description">
+                <div className="detail-section-head">
+                  <span className="modal-label">Description</span>
+                  {canEdit && !serverTask && (
+                    <button className="detail-add" onClick={() => fileRef.current.click()}>
+                      <ImagePlus size={15} /> Add image
+                    </button>
+                  )}
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    hidden
+                    onChange={(e) => {
+                      addImages([...e.target.files]);
+                      e.target.value = "";
+                    }}
+                  />
+                </div>
 
-              <div className="detail-editor-shell">
-                {canEdit && <RichToolbar editorRef={editorRef} />}
-                <div
-                  ref={editorRef}
-                  className="rich-editor"
-                  contentEditable={canEdit}
-                  suppressContentEditableWarning
-                  data-placeholder={canEdit ? (serverTask ? "Describe the task." : "Describe the task. Press Ctrl+V to paste a screenshot here.") : undefined}
-                  onInput={syncDescription}
-                  onBlur={flush}
-                  onPaste={canEdit ? (event) => {
-                    if (!serverTask) return onPaste(event);
-                    event.preventDefault();
-                    document.execCommand("insertText", false, event.clipboardData.getData("text/plain"));
-                  } : undefined}
-                  onDrop={canEdit ? (serverTask ? (event) => event.preventDefault() : onDropFiles) : undefined}
-                  onDragOver={!serverTask ? (e) => e.dataTransfer?.types?.includes("Files") && e.preventDefault() : undefined}
-                  onClick={onEditorClick}
-                />
+                <div className="detail-editor-shell">
+                  {canEdit && <RichToolbar editorRef={editorRef} />}
+                  <div
+                    ref={editorRef}
+                    className="rich-editor"
+                    contentEditable={canEdit}
+                    suppressContentEditableWarning
+                    data-placeholder={canEdit ? (serverTask ? "Describe the task." : "Describe the task. Press Ctrl+V to paste a screenshot here.") : undefined}
+                    onInput={syncDescription}
+                    onBlur={flush}
+                    onPaste={canEdit ? (event) => {
+                      if (!serverTask) return onPaste(event);
+                      event.preventDefault();
+                      document.execCommand("insertText", false, event.clipboardData.getData("text/plain"));
+                    } : undefined}
+                    onDrop={canEdit ? (serverTask ? (event) => event.preventDefault() : onDropFiles) : undefined}
+                    onDragOver={!serverTask ? (e) => e.dataTransfer?.types?.includes("Files") && e.preventDefault() : undefined}
+                    onClick={onEditorClick}
+                  />
+                </div>
+                {imageError && <p className="modal-error">{imageError}</p>}
+                {saveError && <p className="modal-error" role="alert">{saveError}</p>}
               </div>
-              {imageError && <p className="modal-error">{imageError}</p>}
-              {saveError && <p className="modal-error" role="alert">{saveError}</p>}
 
               <div className="detail-section">
-                <span className="modal-label">Daily updates ({comments.length})</span>
+                <span className="modal-label">Daily Updates</span>
 
                 {canComment && <>
                 <CommentEditor mentionsEnabled={serverTask} editorRef={commentRef} value={comment} onChange={setComment}
@@ -484,98 +448,35 @@ const employees = useMemo(
                   </button>
                 </div>
                 </>}
-
-                {serverTask && apiComments.loading && <p className="detail-hint" role="status">Loading updates…</p>}
-                {(commentError || apiComments.error) && <p className="modal-error" role="alert">
-                  {commentError || apiComments.error} {commentUnavailable && <button type="button" onClick={apiComments.reload}>Retry</button>}
-                </p>}
-                <ul className="detail-comments">
-                  {!commentUnavailable && comments.length === 0 && <li className="detail-hint">No updates yet.</li>}
-                  {comments.map((c) => (
-                    <li className="detail-comment" key={c.id}>
-                      <span className="detail-avatar detail-avatar-lg">{initialsOf(c.author)}</span>
-                      <div className="detail-comment-body">
-                        <div className="detail-comment-meta">
-                          <strong>{c.author}</strong>
-                          <span>{formatTime(c.createdAt)}</span>
-                          {c.editedAt && <span className="detail-edited">(edited)</span>}
-                          {canComment && ownsComment(c) && editingId !== c.id && (
-                            <div className="detail-comment-tools">
-                              <button type="button" className="detail-comment-edit" disabled={commentsBusy} onClick={() => startEdit(c)}>
-                                <Pencil size={12} /> Edit
-                              </button>
-                              {(serverTask || onDeleteComment) && <button type="button" className="detail-comment-edit" disabled={commentsBusy} onClick={() => setCommentToDelete(c)}>
-                                <Trash2 size={12} /> Delete
-                              </button>}
-                            </div>
-                          )}
-                        </div>
-
-                        {editingId === c.id ? (
-                          <>
-                            <CommentEditor mentionsEnabled={serverTask} key={editingId} editorRef={editRef} value={editText}
-                              onChange={setEditText} placeholder="Edit your update..." onSubmit={saveEdit} />
-                            <div className="detail-edit-actions">
-                              <button className="modal-btn modal-btn-outline" onClick={cancelEdit}>
-                                Cancel
-                              </button>
-                              <button
-                                className="modal-btn modal-btn-primary"
-                                onClick={saveEdit}
-                                disabled={commentsBusy || !editText.trim()}
-                              >
-                                Save
-                              </button>
-                            </div>
-                          </>
-                        ) : (
-                          <div className="detail-comment-text" dangerouslySetInnerHTML={{ __html: safeCommentHtml(c.text) }} />
-                        )}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
               </div>
             </div>
 
             {/* ---------- Right: status and details ---------- */}
             <aside className="detail-side">
-              <Dropdown
-                className="detail-status-dropdown"
-                selectedAsChips
-                value={task.status}
-                options={serverTask ? TASK_COLUMNS : COLUMNS}
-                disabled={!canEditTaskFields}
-                onChange={(status) => updateRef.current({ status })}
-              />
-
               <div className="detail-card">
                 <h4>Details</h4>
 
                 <div className="detail-row">
+                  <label className="detail-label" htmlFor="detail-status">Status</label>
+                  <Dropdown
+                    id="detail-status"
+                    compact
+                    selectedAsChips
+                    value={updatedStatus ?? task.status}
+                    options={serverTask ? TASK_COLUMNS : COLUMNS}
+                    disabled={!canEditStatusAndStart}
+                    onChange={async (status) => {
+                      if (await updateRef.current({ status })) setUpdatedStatus(status);
+                    }}
+                  />
+                </div>
+
+                <div className="detail-row">
                   <span className="detail-label">Project</span>
 
-                  <div className="detail-project-dropdown">
-                    <Dropdown
-                      compact
-                      selectedAsChips
-                      value={String(task.projectId ?? "")}
-                      disabled={!canEdit}
-                      options={serverTask ? projectOptions.filter((option) => option.id) : projectOptions}
-                      onChange={(id) => {
-                        const project = projects.find(
-                          (p) => String(p.id) === String(id)
-                        );
-
-                        if (!project) return;
-
-                        updateRef.current({
-                          projectId: project.id,
-                          project: project.name,
-                        });
-                      }}
-                    />
-                  </div>
+                  <span className="detail-read-only-text" title={projectLabel || undefined}>
+                    {projectLabel || "No project"}
+                  </span>
                 </div>
 
 
@@ -609,29 +510,9 @@ const employees = useMemo(
 
                 <div className="detail-row">
                   <span className="detail-label">Reporter</span>
-
-                  <div className="detail-employee-dropdown">
-                    <Dropdown
-                      compact
-                      selectedAsChips
-                      value={reporterValue}
-                      selectedOption={reporterFallback}
-                      options={reporterOptions}
-                      disabled={!canEditTaskFields || (serverTask && teamEmployees.length === 0)}
-                      onChange={async (id) => {
-                        if (id === reporterValue) return;
-                        if (serverTask) {
-                          if (id && await updateRef.current({ reporterId: id }) && !onUpdate) setUpdatedReporterId(id);
-                          return;
-                        }
-                        const name = findTeamEmployee(id)?.name || "";
-                        setReporter(name);
-                        draft.current.reporter = name;
-                        saved.current.reporter = name;
-                        updateRef.current({ reporter: name });
-                      }}
-                    />
-                  </div>
+                  <span className="detail-read-only-text" title={reporterName || undefined}>
+                    {reporterName || "No reporter"}
+                  </span>
                 </div>
 
 
@@ -643,7 +524,7 @@ const employees = useMemo(
                     className="detail-date-picker"
                     ariaLabel="Task start date"
                     value={startDate}
-                    disabled={!canEditTaskFields}
+                    disabled={!canEditStatusAndStart}
                     max={endDate || undefined}
                     onChange={(value) => saveDates({ startDate: value })}
                   />
@@ -679,6 +560,60 @@ const employees = useMemo(
               </div>
             </aside>
           </div>
+
+          <section className="detail-section detail-comments-section" aria-labelledby="detail-comments-title">
+            <h3 className="modal-label" id="detail-comments-title">Comments</h3>
+            {serverTask && apiComments.loading && <p className="detail-hint" role="status">Loading updates…</p>}
+            {(commentError || apiComments.error) && <p className="modal-error" role="alert">
+              {commentError || apiComments.error} {commentUnavailable && <button type="button" onClick={apiComments.reload}>Retry</button>}
+            </p>}
+            <ul className="detail-comments">
+              {!commentUnavailable && comments.length === 0 && <li className="detail-hint">No updates yet.</li>}
+              {comments.map((c) => (
+                <li className="detail-comment" key={c.id}>
+                  <span className="detail-avatar detail-avatar-lg">{initialsOf(c.author)}</span>
+                  <div className="detail-comment-body">
+                    <div className="detail-comment-meta">
+                      <strong>{c.author}</strong>
+                      <span>{formatTime(c.createdAt)}</span>
+                      {c.editedAt && <span className="detail-edited">(edited)</span>}
+                      {canComment && ownsComment(c) && editingId !== c.id && (
+                        <div className="detail-comment-tools">
+                          <button type="button" className="detail-comment-edit" disabled={commentsBusy} onClick={() => startEdit(c)}>
+                            <Pencil size={12} /> Edit
+                          </button>
+                          {(serverTask || onDeleteComment) && <button type="button" className="detail-comment-edit" disabled={commentsBusy} onClick={() => setCommentToDelete(c)}>
+                            <Trash2 size={12} /> Delete
+                          </button>}
+                        </div>
+                      )}
+                    </div>
+
+                    {editingId === c.id ? (
+                      <>
+                        <CommentEditor mentionsEnabled={serverTask} key={editingId} editorRef={editRef} value={editText}
+                          onChange={setEditText} placeholder="Edit your update..." onSubmit={saveEdit} />
+                        <div className="detail-edit-actions">
+                          <button className="modal-btn modal-btn-outline" onClick={cancelEdit}>
+                            Cancel
+                          </button>
+                          <button
+                            className="modal-btn modal-btn-primary"
+                            onClick={saveEdit}
+                            disabled={commentsBusy || !editText.trim()}
+                          >
+                            Save
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="detail-comment-text" dangerouslySetInnerHTML={{ __html: safeCommentHtml(c.text) }} />
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
         </div>
       </div>
 

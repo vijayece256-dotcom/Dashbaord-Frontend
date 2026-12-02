@@ -10,7 +10,8 @@ import {
 } from "lucide-react";
 
 import { useBoards } from "../context/BoardsContext.jsx";
-import { TASK_COLUMNS } from "../utils/taskApi.js";
+import { useAuth } from "../context/AuthContext.jsx";
+import { getTasksByProject, TASK_COLUMNS } from "../utils/taskApi.js";
 import { COLUMNS } from "../data/columns.js";
 
 import PageHeader from "../components/common/PageHeader.jsx";
@@ -35,16 +36,17 @@ const PRIORITIES = [
 
 export default function BoardPage() {
   const { boardId } = useParams();
+  const { token } = useAuth();
 
   const {
     boards,
     boardTeamsLoading,
     addTask,
     getTask,
-    tasksLoading,
     tasksError,
     reloadTasks,
     canWriteServerTasks,
+    canCreateServerTasks,
     updateTask,
     moveTask,
     deleteTask,
@@ -56,7 +58,6 @@ export default function BoardPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [openedTask, setOpenedTask] = useState(null);
   const [actionError, setActionError] = useState("");
-  const [openingTask, setOpeningTask] = useState(false);
   const detailRequest = useRef(null);
   const [query, setQuery] = useState("");
 
@@ -73,17 +74,38 @@ export default function BoardPage() {
   const board = boards.find(
     (b) => String(b.id) === String(boardId)
   );
+  const projectId = board?.isProjectBoard ? board.id : null;
+  const [projectTasks, setProjectTasks] = useState(null);
+  const [projectRetry, setProjectRetry] = useState(0);
+  const currentProjectTasks = projectTasks?.projectId === projectId && projectTasks.token === token &&
+    projectTasks.attempt === projectRetry ? projectTasks : null;
+  const boardTasks = projectId ? currentProjectTasks?.tasks : board?.tasks;
+
+  useEffect(() => {
+    if (!token || !projectId) return;
+    const controller = new AbortController();
+    const request = { token, projectId, attempt: projectRetry };
+    setProjectTasks(null);
+    getTasksByProject(token, projectId, controller.signal)
+      .then((tasks) => {
+        if (!controller.signal.aborted) setProjectTasks({ ...request, tasks });
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) setProjectTasks({ ...request, error: error.message });
+      });
+    return () => controller.abort();
+  }, [token, projectId, projectRetry]);
 
   const assignees = useMemo(
     () =>
       [
         ...new Set(
-          (board?.tasks || [])
+          (boardTasks ?? [])
             .map((task) => task.assignee)
             .filter(Boolean)
         ),
       ].sort(),
-    [board]
+    [boardTasks]
   );
 
   useEffect(() => {
@@ -108,7 +130,6 @@ export default function BoardPage() {
 
   useEffect(() => {
     setOpenedTask(null);
-    setOpeningTask(false);
     setActionError("");
     return () => detailRequest.current?.abort();
   }, [boardId]);
@@ -118,7 +139,7 @@ export default function BoardPage() {
       return (
         <PageHeader
           title="Loading board"
-          subtitle="Checking the teams available to your account."
+          subtitle="Checking the boards available to your account."
         />
       );
     }
@@ -132,7 +153,7 @@ export default function BoardPage() {
 
   const q = query.trim().toLowerCase();
 
-  const tasks = (board.tasks || []).filter((task) => {
+  const tasks = (boardTasks ?? []).filter((task) => {
     const matchesSearch =
       !q ||
       (task.title || "").toLowerCase().includes(q) ||
@@ -153,25 +174,37 @@ export default function BoardPage() {
     );
   });
 
-  const canWrite = !board.isTeamBoard || canWriteServerTasks;
-  const columns = board.isTeamBoard ? TASK_COLUMNS : COLUMNS;
-  const listedTask = board.tasks.find((task) => task.id === openedTask?.task.id);
-  const openTask = listedTask && (listedTask === openedTask.listedTask ? openedTask.task : listedTask);
+  const canWrite = !board.isProjectBoard && (!board.isTeamBoard || canWriteServerTasks);
+  const canCreateTask = board.isTeamBoard ? canCreateServerTasks : canWrite;
+  const columns = board.isTeamBoard || board.isProjectBoard ? TASK_COLUMNS : COLUMNS;
+  const listedTask = boardTasks?.find((task) => task.id === openedTask?.task.id);
+  const openTask = listedTask && (listedTask === openedTask.listedTask ? openedTask.task : {
+    ...listedTask,
+    ...(!listedTask.assignee && (
+      listedTask.employeeId === openedTask.task.employeeId ||
+      listedTask.employeeId === openedTask.listedTask?.employeeId
+    ) && {
+      assignee: openedTask.task.assignee,
+      employeeId: listedTask.employeeId || openedTask.task.employeeId,
+    }),
+    ...((!listedTask.projectId || listedTask.projectId === openedTask.task.projectId) && {
+      projectId: listedTask.projectId || openedTask.task.projectId,
+      project: openedTask.task.project || listedTask.project,
+      projectCode: openedTask.task.projectCode || listedTask.projectCode,
+    }),
+  });
 
   const handleOpen = async (taskId) => {
     detailRequest.current?.abort();
     const controller = new AbortController();
     detailRequest.current = controller;
-    const listedTask = board.tasks.find((task) => task.id === taskId);
+    const listedTask = boardTasks?.find((task) => task.id === taskId);
     setActionError("");
-    setOpeningTask(true);
     try {
       const task = await getTask(board.id, taskId, controller.signal);
       if (!controller.signal.aborted && task) setOpenedTask({ task, listedTask });
     } catch (error) {
       if (!controller.signal.aborted) setActionError(error.message);
-    } finally {
-      if (!controller.signal.aborted) setOpeningTask(false);
     }
   };
 
@@ -194,7 +227,7 @@ export default function BoardPage() {
     <div className="board-page">
       <PageHeader
         title={board.name}
-        subtitle={`${board.tasks.length} tasks. ${canWrite ? "Click a card to open it or drag it to change its status." : "Click a card to open it."}`}
+        subtitle={`${boardTasks?.length ?? 0} tasks. ${canWrite ? "Click a card to open it or drag it to change its status." : "Click a card to open it."}`}
       >
         <div className="board-toolbar">
           <SearchInput
@@ -331,7 +364,7 @@ export default function BoardPage() {
             )}
           </div>
 
-          {canWrite && <Button
+          {canCreateTask && <Button
             icon={Plus}
             onClick={() => setShowCreate(true)}
           >
@@ -340,8 +373,10 @@ export default function BoardPage() {
         </div>
       </PageHeader>
 
-      {/* {board.isTeamBoard && tasksLoading && <p role="status">Loading tasks…</p>}
-      {openingTask && <p role="status">Loading task details…</p>} */}
+      {projectId && !currentProjectTasks && <p role="status">Loading project tasks…</p>}
+      {currentProjectTasks?.error && (
+        <p role="alert">{currentProjectTasks.error} <button type="button" onClick={() => setProjectRetry((value) => value + 1)}>Retry</button></p>
+      )}
       {(actionError || (board.isTeamBoard && tasksError)) && (
         <p role="alert">{actionError || tasksError} {!actionError && <button type="button" onClick={reloadTasks}>Retry</button>}</p>
       )}
@@ -361,7 +396,7 @@ export default function BoardPage() {
               );
             })}
             onDropTask={canWrite ? (taskId, status) => {
-              const task = board.tasks.find((item) => item.id === taskId);
+              const task = boardTasks?.find((item) => item.id === taskId);
               if (task && task.status !== status) return runAction(() => moveTask(board.id, taskId, status));
             } : undefined}
             onDeleteTask={canWrite ? handleDelete : undefined}
@@ -370,7 +405,7 @@ export default function BoardPage() {
         ))}
       </div>
 
-      {showCreate && canWrite && (
+      {showCreate && canCreateTask && (
         <CreateTaskModal
           boardId={board.id}
           onClose={() => setShowCreate(false)}
@@ -387,7 +422,17 @@ export default function BoardPage() {
           task={openTask}
           onClose={() => setOpenedTask(null)}
           canEdit={canWrite}
-          onUpdate={(changes) => updateTask(board.id, openTask.id, changes)}
+          onUpdate={async (changes) => {
+            await updateTask(projectId ? openTask.boardId : board.id, openTask.id, changes, {
+              serverTask: openTask.isServerTask,
+            });
+            if (projectId) {
+              setProjectTasks((previous) => previous?.projectId === projectId && previous.token === token &&
+                previous.attempt === projectRetry && previous.tasks
+                ? { ...previous, tasks: previous.tasks.map((task) => task.id === openTask.id ? { ...task, ...changes } : task) }
+                : previous);
+            }
+          }}
           onAddComment={(comment) =>
             addComment(board.id, openTask.id, comment)
           }

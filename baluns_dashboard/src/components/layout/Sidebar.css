@@ -122,6 +122,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    min-height: 24px;
     padding-right: 18px;
   }
   
@@ -202,6 +203,10 @@
   overflow: hidden;
 }
 
+.sidebar-board-row > a > svg {
+  flex: 0 0 20px;
+}
+
 /* Board name */
 .sidebar-board-row .board-name {
   flex: 1;
@@ -268,3 +273,15 @@
     .boards-empty { display: none; }
     .boards-list { max-height: none; margin-top: 0; overflow: visible; }
   }
+
+.sidebar-notification-count {
+  margin-inline-start: auto;
+  min-width: 1.4rem;
+  padding: 0.15rem 0.4rem;
+  border-radius: 999px;
+  background: #b91c1c;
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-align: center;
+}

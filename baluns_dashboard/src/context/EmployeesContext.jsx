@@ -368,6 +368,18 @@ export function EmployeesProvider({ children }) {
   // ONE REQUEST
   // ---------------------------------------
 
+  const getActiveEmployees = useCallback(async (signal, filters = {}) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters)) {
+      if (value) params.set(key, value);
+    }
+    const query = params.toString();
+    const result = await request(query ? `${EMPLOYEE_ACCOUNTS_PATH}&${query}` : EMPLOYEE_ACCOUNTS_PATH, { signal });
+    const items = result?.activeEmployee ?? result?.data?.activeEmployee;
+    if (!Array.isArray(items)) throw new Error("The employee response did not include activeEmployee.");
+    return items.map(normalizeEmployee);
+  }, [request]);
+
   const fetchEmployees = useCallback(async () => {
     if (!token || !isAdmin) {
       setEmployees([]);
@@ -584,6 +596,7 @@ export function EmployeesProvider({ children }) {
       featuresError,
 
       refreshEmployees: fetchEmployees,
+      getActiveEmployees,
       fetchAccounts: fetchEmployees,
 
       refreshFeatures: fetchFeatures,
@@ -603,6 +616,7 @@ export function EmployeesProvider({ children }) {
       featuresLoading,
       featuresError,
       fetchEmployees,
+      getActiveEmployees,
       fetchFeatures,
       fetchEmployee,
       saveEmployee,

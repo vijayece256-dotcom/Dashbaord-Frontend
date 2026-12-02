@@ -1,5 +1,6 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 
 import {
   Plus,
@@ -49,10 +50,10 @@ const mergeEmployee = (base, detail) => {
 
 export default function TeamPage() {
   const {
-    employees = [],
+    employees: adminEmployees = [],
     accounts = [],
-    loading = false,
-    error = "",
+    loading: adminLoading = false,
+    error: adminError = "",
 
     accountsLoading = false,
     accountsError = "",
@@ -65,12 +66,38 @@ export default function TeamPage() {
     saveEmployee,
     removeEmployee,
     fetchEmployee,
+    getActiveEmployees,
   } = useEmployees();
 
-  const { projects = [] } = useProjects();
+  const { projects = [], refreshProjects, error: projectsError } = useProjects();
   const { boards = [] } = useBoards();
 
-  const { isAdmin } = useAuth();
+  const { isAdmin, token, user } = useAuth();
+  const { key: navigationKey } = useLocation();
+  const loadsManagerEmployees = !isAdmin && user?.isReportingManager === true &&
+    String(user?.userType ?? user?.role ?? "").trim().toLowerCase() === "employee";
+  const [managerEmployees, setManagerEmployees] = useState(null);
+  const employees = loadsManagerEmployees ? managerEmployees?.items ?? [] : adminEmployees;
+  const loading = loadsManagerEmployees ? managerEmployees === null : adminLoading;
+  const error = loadsManagerEmployees ? managerEmployees?.error : adminError;
+
+  useEffect(() => {
+    if (!loadsManagerEmployees) return;
+    const controller = new AbortController();
+    setManagerEmployees(null);
+    getActiveEmployees(controller.signal)
+      .then((items) => {
+        if (!controller.signal.aborted) setManagerEmployees({ items });
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) setManagerEmployees({ error: error.message || "Unable to load employees." });
+      });
+    return () => controller.abort();
+  }, [loadsManagerEmployees, navigationKey, getActiveEmployees]);
+
+  useEffect(() => {
+    if (loadsManagerEmployees) void refreshProjects();
+  }, [loadsManagerEmployees, navigationKey, refreshProjects]);
 
   // ---------------------------------------
   // STATE
@@ -80,6 +107,41 @@ export default function TeamPage() {
   const [team, setTeam] = useState("");
   const [role, setRole] = useState("");
   const [project, setProject] = useState("");
+  const [employeeSearch, setEmployeeSearch] = useState(null);
+  const [searchVersion, setSearchVersion] = useState(0);
+  const searchQuery = query.trim();
+  const serverSearch = Boolean(token && searchQuery.length >= 3);
+  const searchTeam = loadsManagerEmployees ? "" : team;
+  const searchProject = project
+    ? projects.find((item) => String(getId(item)) === project)?.projectID || project
+    : "";
+  const searchKey = serverSearch ? JSON.stringify([navigationKey, searchQuery, searchTeam, role, searchProject, searchVersion]) : null;
+  const currentSearch = employeeSearch?.key === searchKey ? employeeSearch : null;
+  const searchingEmployees = serverSearch && !currentSearch;
+
+  useEffect(() => {
+    if (!searchKey) {
+      setEmployeeSearch(null);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      getActiveEmployees(controller.signal, {
+        q: searchQuery,
+        team: searchTeam,
+        role,
+        projectCode: searchProject,
+      }).then((items) => {
+        if (!controller.signal.aborted) setEmployeeSearch({ key: searchKey, items });
+      }).catch((error) => {
+        if (!controller.signal.aborted) setEmployeeSearch({ key: searchKey, error: error.message || "Unable to search employees." });
+      });
+    }, 300);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [searchKey, searchQuery, searchTeam, role, searchProject, getActiveEmployees]);
 
   const [page, setPage] = useState(1);
 
@@ -141,7 +203,9 @@ export default function TeamPage() {
     { id: "", title: "All Projects" },
     ...projects.map((projectItem) => ({
       id: String(getId(projectItem)),
-      title: projectItem.name,
+      title: loadsManagerEmployees
+        ? [projectItem.projectID, projectItem.name].filter(Boolean).join(" | ")
+        : projectItem.name,
     })),
   ];
 
@@ -150,6 +214,8 @@ export default function TeamPage() {
   // ---------------------------------------
 
   const filtered = useMemo(() => {
+    if (serverSearch) return currentSearch?.items ?? [];
+
     const selectedProject = projects.find(
       (projectItem) =>
         String(getId(projectItem)) === String(project)
@@ -177,7 +243,7 @@ export default function TeamPage() {
       const matchesSearch = searchText.includes(normalize(query));
 
       const matchesTeam =
-        !team || employee.team === team;
+        loadsManagerEmployees || !team || employee.team === team;
 
       const matchesRole =
         !role || employee.role === role;
@@ -191,7 +257,9 @@ export default function TeamPage() {
 
         const directMatch =
           String(employee.projectId || "") === selectedProjectId ||
-          employee.project === selectedProject.name;
+          employee.project === selectedProject.name ||
+          (selectedProject.projectID && Array.isArray(employee.projectList) &&
+            employee.projectList.includes(selectedProject.projectID));
 
         const taskMatch = allTasks.some((task) => {
           const sameProject =
@@ -246,6 +314,9 @@ export default function TeamPage() {
     employees,
     projects,
     boards,
+    loadsManagerEmployees,
+    serverSearch,
+    currentSearch,
     query,
     team,
     role,
@@ -363,6 +434,7 @@ export default function TeamPage() {
           isEdit ? "updated" : "added"
         } successfully.`,
       });
+      setSearchVersion((value) => value + 1);
 
       return { ok: true };
     } catch (error) {
@@ -395,6 +467,7 @@ export default function TeamPage() {
       const deletedName = deleting.name;
 
       setDeleting(null);
+      setSearchVersion((value) => value + 1);
 
       setNotice({
         title: "Employee deleted",
@@ -460,11 +533,13 @@ export default function TeamPage() {
             />
           </div>
 
-          <Dropdown
-            value={team}
-            options={teamOptions}
-            onChange={change(setTeam)}
-          />
+          {!loadsManagerEmployees && (
+            <Dropdown
+              value={team}
+              options={teamOptions}
+              onChange={change(setTeam)}
+            />
+          )}
 
           <Dropdown
             value={role}
@@ -478,23 +553,30 @@ export default function TeamPage() {
             onChange={change(setProject)}
           />
         </div>
+        {loadsManagerEmployees && projectsError && <p role="alert">{projectsError}</p>}
+        {currentSearch?.error && <p role="alert">{currentSearch.error}</p>}
 
         {/* EMPLOYEE TABLE */}
 
         <div className="team-table-scroll">
-          <EmployeeTable
+          {searchingEmployees ? (
+            <div className="team-search-loader" role="status">
+              <span className="team-search-spinner" aria-hidden="true" />
+              Searching employees…
+            </div>
+          ) : <EmployeeTable
             employees={visible}
             projects={projects}
             isAdmin={isAdmin}
             onOpen={handleOpen}
             onEdit={handleEdit}
             onDelete={handleDeleteRequest}
-          />
+          />}
         </div>
 
         {/* PAGINATION */}
 
-        <div className="team-footer">
+        <div className="team-footer" hidden={searchingEmployees}>
           <span>
             Showing{" "}
             {filtered.length

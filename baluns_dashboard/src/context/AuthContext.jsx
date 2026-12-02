@@ -4,6 +4,20 @@ import { jwtDecode } from "jwt-decode";
 const AuthContext = createContext(null);
 const SESSION_KEY = "baluns_auth_session";
 
+function parseReportingManager(value) {
+  const flag = String(value ?? "").trim().toLowerCase();
+  if (flag === "true" || flag === "1") return true;
+  if (flag === "false" || flag === "0") return false;
+  return undefined;
+}
+
+function readReportingManager(data, decoded, previous = false) {
+  const flags = [data.profile?.isReportingManager, data.isReportingManager].map(parseReportingManager);
+  if (flags.includes(true)) return true;
+  if (flags.includes(false)) return false;
+  return parseReportingManager(decoded.isReportingManager) ?? previous;
+}
+
 function loadSession() {
   try {
     const saved = JSON.parse(localStorage.getItem(SESSION_KEY));
@@ -65,7 +79,11 @@ export function AuthProvider({ children }) {
           refreshToken: data.refreshtoken ?? previous.refreshToken,
           expiresAt: data.expiresAt,
           refreshExpiresAt: data.refreshExpiresAt ?? previous.refreshExpiresAt,
-          user: { ...previous.user, role: decoded.userType ?? previous.user.role },
+          user: {
+            ...previous.user,
+            role: data.profile?.userType ?? data.userType ?? decoded.userType ?? previous.user.role,
+            isReportingManager: readReportingManager(data, decoded, previous.user.isReportingManager),
+          },
         } : previous);
       } catch {
         // A health check or returning to the tab can retry after a network failure.
@@ -135,13 +153,11 @@ export function AuthProvider({ children }) {
         id: data.employeeId ?? decoded.sub ?? "",
         email: profile.email ?? email,
         name: `${firstName} ${lastName}`.trim() || nameFromEmail(email),
-        role: profile.userType ?? decoded.userType ?? "user",
+        role: profile.userType ?? data.userType ?? decoded.userType ?? "user",
         featureAccess: Array.isArray(profile.featureAccess)
           ? profile.featureAccess
           : [],
-        isReportingManager:
-          profile.isReportingManager === true ||
-          data.isReportingManager === true,
+        isReportingManager: readReportingManager(data, decoded),
         designation: profile.designation?.name ?? "",
         team: profile.team?.name ?? "",
         phoneNumber: profile.phonenumber ?? profile.phoneNumber ?? profile.phone ?? "",

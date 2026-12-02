@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from "react";
 import { API_BASE_URL } from "../config/env.js";
@@ -76,8 +77,8 @@ const normalizeProject = (project = {}, knownTeams = []) => {
 
   return {
     ...project,
-    id: String(project._id ?? project.id ?? ""),
-    projectID: project.projectID ?? project.code ?? "",
+    id: String(project._id ?? project.id ?? project.projectId ?? ""),
+    projectID: project.projectID ?? project.projectCode ?? project.productCode ?? project.code ?? "",
     name: project.projectName ?? project.name ?? "",
     client: project.clientName ?? project.client ?? "",
     owner: project.projectOwner ?? project.owner ?? "",
@@ -144,11 +145,16 @@ async function readResponse(response) {
 }
 
 export function ProjectsProvider({ children }) {
-  const { token, isAdmin } = useAuth();
+  const { token, isAdmin, user } = useAuth();
+  const canCreateProject = !(
+    String(user?.userType ?? user?.role ?? "").trim().toLowerCase() === "employee" &&
+    user?.isReportingManager === false
+  );
   const [projects, setProjects] = useState([]);
   const [teams, setTeams] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const projectRequest = useRef(null);
 
   const request = useCallback(async (path, options = {}) => {
     const response = await fetch(path, {
@@ -163,32 +169,50 @@ export function ProjectsProvider({ children }) {
     return readResponse(response);
   }, [token]);
 
-  const refreshProjects = useCallback(async () => {
-    if (!token || !isAdmin) {
-      setProjects([]);
-      setLoading(false);
-      return [];
+  const getProjects = useCallback(async (filters = {}, signal) => {
+    const { q, status, team, client, owner } = filters;
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries({ q, status: statusToApi[status] ?? status, team, client, owner })) {
+      if (value) params.set(key, value);
     }
+    const query = params.toString();
+    const result = await request(query ? `${API_PATH}?${query}` : API_PATH, { signal });
+    const payload = result?.data ?? result;
+    const items = Array.isArray(payload) ? payload : payload?.projects ?? result?.projects;
+    if (!Array.isArray(items)) throw new Error("Invalid projects response.");
+    return items.map((project) => normalizeProject(project));
+  }, [request]);
+
+  const refreshProjects = useCallback(async () => {
+    if (!token) return [];
+    if (projectRequest.current?.token === token) return projectRequest.current.promise;
 
     const loadingStartedAt = Date.now();
+    const current = { token };
+    projectRequest.current = current;
     setLoading(true);
     setError("");
-    try {
-      const result = await request(API_PATH);
-      const items = Array.isArray(result) ? result : result?.projects;
-      if (!Array.isArray(items)) throw new Error("Invalid projects response.");
-      const normalized = items.map((project) => normalizeProject(project));
-      setProjects(normalized);
-      return normalized;
-    } catch (err) {
-      setError(err.message || "Unable to load projects.");
-      setProjects([]);
-      return [];
-    } finally {
-      await waitForMinimumLoading(loadingStartedAt);
-      setLoading(false);
-    }
-  }, [token, isAdmin, request]);
+    current.promise = (async () => {
+      try {
+        const normalized = await getProjects();
+        if (projectRequest.current === current) setProjects(normalized);
+        return normalized;
+      } catch (err) {
+        if (projectRequest.current === current) {
+          setError(err.message || "Unable to load projects.");
+          setProjects([]);
+        }
+        return [];
+      } finally {
+        await waitForMinimumLoading(loadingStartedAt);
+        if (projectRequest.current === current) {
+          projectRequest.current = null;
+          setLoading(false);
+        }
+      }
+    })();
+    return current.promise;
+  }, [token, getProjects]);
 
   const refreshTeams = useCallback(async () => {
     if (!token || !isAdmin) {
@@ -210,14 +234,13 @@ export function ProjectsProvider({ children }) {
   }, [token, isAdmin, request]);
 
   useEffect(() => {
-    if (!token || !isAdmin) {
+    if (projectRequest.current?.token !== token) {
+      projectRequest.current = null;
       setProjects([]);
-      setTeams([]);
       setLoading(false);
       setError("");
-      return;
     }
-    refreshProjects();
+    if (isAdmin) refreshProjects();
     refreshTeams();
   }, [token, isAdmin, refreshProjects, refreshTeams]);
 
@@ -243,6 +266,7 @@ export function ProjectsProvider({ children }) {
   }, [request]);
 
   const addProject = useCallback(async (data) => {
+    if (!canCreateProject) throw new Error("You do not have permission to create projects.");
     const result = await request(API_PATH, {
       method: "POST",
       body: JSON.stringify(toApiPayload(data)),
@@ -250,7 +274,7 @@ export function ProjectsProvider({ children }) {
     const created = normalizeProject(result?.project ?? result?.data ?? result, teams);
     setProjects((current) => [...current, created]);
     return created;
-  }, [request, teams]);
+  }, [canCreateProject, request, teams]);
 
   const updateProject = useCallback(async (id, changes) => {
     const existing = projects.find((project) => String(project.id) === String(id));
@@ -284,10 +308,12 @@ export function ProjectsProvider({ children }) {
       teams,
       loading,
       error,
+      canCreateProject,
       addProject,
       updateProject,
       deleteProject,
       getProject,
+      getProjects,
       getProjectActivity,
       refreshProjects,
       refreshTeams,

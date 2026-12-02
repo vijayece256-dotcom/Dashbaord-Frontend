@@ -88,6 +88,7 @@ import { ChevronDown, Check } from "lucide-react";
 import "./Dropdown.css";
 
 export default function Dropdown({
+  id,
   value,
   options,
   onChange,
@@ -174,6 +175,7 @@ export default function Dropdown({
       onKeyDown={onKeyDown}
     >
       <button
+        id={id}
         type="button"
         className={`dropdown-trigger ${open ? "dropdown-trigger-open" : ""}`}
         aria-haspopup="listbox"

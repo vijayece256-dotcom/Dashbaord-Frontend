@@ -138,6 +138,9 @@ function loadInitialData() {
 
 export function BoardsProvider({ children }) {
   const { user, token, isAdmin } = useAuth();
+  const isEmployee = String(user?.userType ?? user?.role ?? "").trim().toLowerCase() === "employee";
+  const usesProjectBoards = isEmployee && user?.isReportingManager === false;
+  const canCreateServerTasks = isAdmin || (isEmployee && user?.isReportingManager === true);
   const isReportingManager =
     user?.isReportingManager === true ||
     [user?.role, user?.userType].some(
@@ -180,18 +183,28 @@ export function BoardsProvider({ children }) {
         if (!response.ok) {
           throw new Error(result?.message || `Unable to load boards (${response.status}).`);
         }
-        if (!Array.isArray(result?.boardList)) {
-          throw new Error("Invalid board list response.");
+        const listKey = usesProjectBoards ? "projectBoardList" : "boardList";
+        const boardList = Array.isArray(result?.[listKey]) ? result[listKey] : result?.data?.[listKey];
+        if (!Array.isArray(boardList)) {
+          throw new Error(`Unable to load boards. The server response did not include a ${listKey} array.`);
         }
 
         if (!controller.signal.aborted) {
-          setBoardTeams(result.boardList
-            .filter((team) => team?._id && team?.teamName)
-            .map((team) => ({
-              id: String(team._id),
-              name: team.teamName,
-              isTeamBoard: true,
-            })));
+          setBoardTeams(usesProjectBoards
+            ? boardList.flatMap((entry) => {
+                const project = entry?.project ?? entry;
+                const projectId = project?.projectId ?? project?._id ?? entry?.projectId ?? entry?._id;
+                const code = project?.productCode ?? entry?.productCode ?? project?.projectCode;
+                const name = [code, project?.projectName ?? entry?.projectName].filter(Boolean).join(" - ");
+                return projectId && name ? [{ id: String(projectId), name, isProjectBoard: true }] : [];
+              })
+            : boardList
+                .filter((team) => team?._id && team?.teamName)
+                .map((team) => ({
+                  id: String(team._id),
+                  name: team.teamName,
+                  isTeamBoard: true,
+                })));
         }
       } catch (error) {
         if (!controller.signal.aborted) {
@@ -205,7 +218,7 @@ export function BoardsProvider({ children }) {
 
     fetchBoardTeams();
     return () => controller.abort();
-  }, [token, user?.mustChangePassword]);
+  }, [token, user?.mustChangePassword, usesProjectBoards]);
 
   const [taskScope, setTaskScope] = useState({ token: null, allTasks: false });
   const allTasks = taskScope.token === token && taskScope.allTasks;
@@ -284,9 +297,9 @@ export function BoardsProvider({ children }) {
     return { ...task, status: moves?.[taskId]?.status ?? task.status, startDate: task.startDate || startDates[taskId] || "" };
   };
 
-  const mutateTask = (mutation) => {
+  const mutateTask = (mutation, allowed = isAdmin) => {
     const session = taskSession.current;
-    if (!isAdmin) return Promise.reject(new Error("Admin access is required."));
+    if (!allowed) return Promise.reject(new Error("You do not have permission to make this task change."));
     if (!session || session.token !== token) return Promise.reject(new Error("Your session changed. Try again."));
     const operation = session.queue.then(async () => {
       if (session.signal.aborted) throw new Error("Your session changed. Try again.");
@@ -299,7 +312,7 @@ export function BoardsProvider({ children }) {
           const task = normalizeTask({ ...raw, taskId: raw.taskTicketId });
           return {
             ...task,
-            assignee: task.employeeId === existing?.employeeId ? existing.assignee : "",
+            assignee: task.assignee || (task.employeeId === existing?.employeeId ? existing.assignee : ""),
             reporter: existing?.reporter ?? "",
             teamName: existing?.teamName,
           };
@@ -317,21 +330,21 @@ export function BoardsProvider({ children }) {
     setCommentCache((previous) => ({ token, tasks: { ...(previous.token === token ? previous.tasks : {}), [taskId]: comments } }));
   }, [token]);
 
-  const teamBoards = boardTeams.map((team) => {
-    const localBoard = localBoards.find((board) => String(board.id) === team.id);
+  const serverBoards = boardTeams.filter((board) => Boolean(board.isProjectBoard) === usesProjectBoards).map((serverBoard) => {
+    const localBoard = serverBoard.isTeamBoard && localBoards.find((board) => String(board.id) === serverBoard.id);
     return {
       ...localBoard,
-      ...team,
-      tasks: serverTasks.filter((task) => task.boardId === team.id).map((task) => {
+      ...serverBoard,
+      tasks: serverBoard.isProjectBoard ? [] : serverTasks.filter((task) => task.boardId === serverBoard.id).map((task) => {
         const comments = commentCache.token === token ? commentCache.tasks[task.id] : undefined;
         return comments ? { ...task, comments } : task;
       }),
     };
   });
   const personalBoards = localBoards.filter((board) => !board.isTeamBoard);
-  const boards = isAdmin || isReportingManager
-    ? [...personalBoards, ...teamBoards]
-    : teamBoards;
+  const boards = !usesProjectBoards && (isAdmin || isReportingManager)
+    ? [...personalBoards, ...serverBoards]
+    : serverBoards;
 
   const taskCounter = useRef(
     initialData.current.counter
@@ -464,7 +477,7 @@ const deleteBoard = (boardId) => {
       return mutateTask((session) =>
         taskRequest(token, "?boardId=" + encodeURIComponent(boardId), {
           method: "POST", body: taskInput(data), signal: session.signal,
-        })
+        }), canCreateServerTasks
       );
     }
     const taskNumber = getNextTaskNumber();
@@ -500,13 +513,17 @@ const deleteBoard = (boardId) => {
   const updateTask = (
     boardId,
     taskId,
-    changes
+    changes,
+    { serverTask = false } = {}
   ) => {
-    if (boardTeams.some((team) => team.id === boardId) || serverTasks.some((task) => task.id === taskId)) {
+    if (serverTask || boardTeams.some((team) => team.id === boardId) || serverTasks.some((task) => task.id === taskId)) {
+      const fields = Object.keys(changes);
+      const canUpdate = isAdmin || Boolean(user && token && fields.length &&
+        fields.every((field) => field === "status" || field === "startDate"));
       return mutateTask(async (session) => {
         const path = "/" + encodeURIComponent(taskId);
         const current = normalizeTask(await taskRequest(token, path, { signal: session.signal }));
-        const next = { ...current, startDate: current.startDate || startDates[taskId], ...changes, teamId: boardId };
+        const next = { ...current, startDate: current.startDate || startDates[taskId], ...changes, teamId: boardId ?? current.boardId };
         const result = await taskRequest(token, path, {
           method: "PUT",
           body: { ...taskInput(next), ...(changes.reporterId && { reporterId: changes.reporterId }) },
@@ -519,7 +536,7 @@ const deleteBoard = (boardId) => {
           }));
         }
         return result;
-      });
+      }, canUpdate);
     }
     const {
       id: ignoredId,
@@ -669,6 +686,7 @@ const deleteBoard = (boardId) => {
     <BoardsContext.Provider
       value={{
         boards,
+        usesProjectBoards,
         boardTeams,
         boardTeamsLoading,
         boardTeamsError,
@@ -682,6 +700,7 @@ const deleteBoard = (boardId) => {
         allTasks,
         setAllTasks,
         canWriteServerTasks: isAdmin,
+        canCreateServerTasks,
         serverTasks,
         reloadTasks: () => taskSession.current && loadTasks(taskSession.current),
         updateTask,

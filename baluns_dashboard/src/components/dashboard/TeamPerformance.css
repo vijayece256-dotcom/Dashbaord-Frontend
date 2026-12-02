@@ -1,6 +1,16 @@
-.team-perf { flex: 1; }
+.team-perf {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 280px;
+  max-height: 100%;
+  overflow: hidden;
+}
 
 .team-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   list-style: none;
   display: flex;
   flex-direction: column;
@@ -44,3 +54,38 @@ a.team-name:hover { color: var(--burgundy-700); }
 }
 
 .team-empty { font-size: 13px; color: var(--grey-500); }
+.team-error { color: var(--burgundy-700); }
+
+.team-info-wrap { position: relative; display: inline-flex; align-items: center; }
+.team-info-button { display: inline-flex; align-items: center; justify-content: center; padding: 2px; border: 0; border-radius: 50%; color: var(--grey-500); background: transparent; cursor: help; }
+.team-info-button:hover,
+.team-info-button:focus-visible { color: var(--burgundy-700); }
+.team-info-button:focus-visible { outline: 2px solid var(--burgundy-700); outline-offset: 2px; }
+
+.team-tooltip {
+  position: fixed;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: max-content;
+  min-width: 180px;
+  max-width: min(240px, 72vw);
+  padding: 12px 14px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 12px;
+  color: #fff;
+  background: linear-gradient(145deg, #352238 0%, #211b2c 100%);
+  box-shadow: 0 12px 28px rgb(28 18 34 / 28%), 0 2px 5px rgb(28 18 34 / 14%);
+  font-size: 12px;
+  line-height: 1.4;
+  transform: translate(-50%, -100%);
+  transform-origin: bottom center;
+}
+
+.team-tooltip::after { position: absolute; left: 50%; top: 100%; width: 9px; height: 9px; background: #26202e; content: ""; transform: translate(-50%, -50%) rotate(45deg); }
+.team-tooltip-below { transform: translate(-50%, 0); transform-origin: top center; }
+.team-tooltip-below::after { top: 0; }
+.team-tooltip-title { overflow: hidden; color: #f7d9e9; font-size: 11px; font-weight: 700; letter-spacing: .045em; text-overflow: ellipsis; text-transform: uppercase; white-space: nowrap; }
+.team-tooltip-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; color: rgb(255 255 255 / 86%); }
+.team-tooltip-row strong { display: inline-flex; min-width: 28px; height: 22px; align-items: center; justify-content: center; padding: 0 7px; border-radius: 999px; background: rgb(255 255 255 / 12%); color: #fff; }
