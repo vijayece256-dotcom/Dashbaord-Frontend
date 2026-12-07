@@ -146,10 +146,8 @@ async function readResponse(response) {
 
 export function ProjectsProvider({ children }) {
   const { token, isAdmin, user } = useAuth();
-  const canCreateProject = !(
-    String(user?.userType ?? user?.role ?? "").trim().toLowerCase() === "employee" &&
-    user?.isReportingManager === false
-  );
+  const canEditProject = isAdmin || user?.isReportingManager === true;
+  const canCreateProject = isAdmin;
   const [projects, setProjects] = useState([]);
   const [teams, setTeams] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -277,6 +275,7 @@ export function ProjectsProvider({ children }) {
   }, [canCreateProject, request, teams]);
 
   const updateProject = useCallback(async (id, changes) => {
+    if (!canEditProject) throw new Error("Admin or reporting manager access is required.");
     const existing = projects.find((project) => String(project.id) === String(id));
     const detailResult = await request(`${API_PATH}/${encodeURIComponent(id)}`);
     const current = normalizeProject(detailResult?.project ?? detailResult?.data ?? detailResult, teams);
@@ -295,12 +294,13 @@ export function ProjectsProvider({ children }) {
       String(project.id) === String(id) ? updated : project
     ));
     return updated;
-  }, [projects, request, teams]);
+  }, [canEditProject, projects, request, teams]);
 
   const deleteProject = useCallback(async (id) => {
+    if (!isAdmin) throw new Error("Only admins can delete projects.");
     await request(`${API_PATH}/${encodeURIComponent(id)}`, { method: "DELETE" });
     setProjects((items) => items.filter((project) => String(project.id) !== String(id)));
-  }, [request]);
+  }, [isAdmin, request]);
 
   return (
     <ProjectsContext.Provider value={{

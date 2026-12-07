@@ -1,6 +1,6 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   Layers,
   CalendarClock,
@@ -62,7 +62,8 @@ export default function Projects() {
     getProjectActivity,
     refreshProjects,
   } = useProjects();
-  const { key: navigationKey } = useLocation();
+  const { key: navigationKey, state } = useLocation();
+  const navigate = useNavigate();
 
   const { boards = [] } = useBoards();
   const { employees = [] } = useEmployees();
@@ -178,7 +179,7 @@ export default function Projects() {
   };
 
   const openEdit = async (project) => {
-    if (!project) return;
+    if (!isAdmin || !project) return;
     const requestId = ++detailRequestId.current;
     setActionError("");
     try {
@@ -192,7 +193,27 @@ export default function Projects() {
     }
   };
 
+  const editProjectId = state?.editProjectId;
+  useEffect(() => {
+    if (!isAdmin || !editProjectId) return;
+    const requestId = ++detailRequestId.current;
+    let cancelled = false;
+    setActionError("");
+    getProject(editProjectId).then((project) => {
+      if (!cancelled && detailRequestId.current === requestId) {
+        setSelectedProject(null);
+        setEditingProject(project);
+      }
+    }).catch((error) => {
+      if (!cancelled && detailRequestId.current === requestId) setActionError(error.message);
+    }).finally(() => {
+      if (!cancelled && detailRequestId.current === requestId) navigate("/projects", { replace: true });
+    });
+    return () => { cancelled = true; };
+  }, [editProjectId, getProject, isAdmin, navigate]);
+
   const saveProject = async (data) => {
+    if (!isAdmin) return;
     setActionError("");
     if (editingProject === "new") {
       await addProject(data);
@@ -204,6 +225,7 @@ export default function Projects() {
   };
 
   const removeProject = async () => {
+    if (!isAdmin) return;
     if (
       editingProject &&
       editingProject !== "new" &&
@@ -467,7 +489,7 @@ export default function Projects() {
       />
       )}
 
-      {editingProject && (editingProject !== "new" || canCreateProject) && (
+      {isAdmin && editingProject && (
         <ProjectFormModal
           key={
             editingProject === "new"

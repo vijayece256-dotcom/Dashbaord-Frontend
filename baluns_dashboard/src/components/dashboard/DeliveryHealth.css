@@ -19,7 +19,8 @@
     flex-wrap: wrap;
   }
   
-  .health-ring { position: relative; width: 150px; height: 150px; flex-shrink: 0; }
+  .health-ring { position: relative; width: 168px; height: 168px; flex-shrink: 0; }
+  .health-ring > svg { display: block; width: 100%; height: 100%; }
   
   .health-center {
     position: absolute;

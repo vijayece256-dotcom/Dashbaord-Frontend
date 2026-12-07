@@ -5,6 +5,7 @@ import {
   useLocation,
 } from "react-router-dom";
 import { API_BASE_URL } from "../../config/env.js";
+import { EMPLOYEE_DETAILS_FEATURE, featureDisplayName } from "../../utils/featureNames.js";
 
 import {
   LayoutDashboard,
@@ -49,7 +50,7 @@ const menu = [
   },
   {
     to: "/team",
-    label: "Employee Details",
+    label: EMPLOYEE_DETAILS_FEATURE,
     icon: Users,
     feature: "team",
   },
@@ -64,10 +65,10 @@ const menu = [
 const normalize = (value) =>
   String(value ?? "").trim().toLowerCase();
 
-const getFeatureCode = (item) =>
+const getFeatureNames = (item) =>
   typeof item === "object"
-    ? item?.code ?? item?.key ?? item?.name ?? item?._id
-    : item;
+    ? [item?.featureName, item?.name, item?.featureCode, item?.code, item?.key]
+    : [item];
 
 function hasFeatureAccess(user, feature) {
   if (!user) return false;
@@ -82,8 +83,7 @@ function hasFeatureAccess(user, feature) {
   }
 
   return featureAccess.some(
-    (item) =>
-      normalize(getFeatureCode(item)) === normalize(feature)
+    (item) => getFeatureNames(item).some((name) => normalize(featureDisplayName(name)) === normalize(featureDisplayName(feature)))
   );
 }
 
@@ -231,7 +231,7 @@ export default function Sidebar() {
       {boardViewAllowed && (
         <div className="boards-section">
           <div className="boards-head">
-            <p className="menu-label">BALUNS TASK BOARD</p>
+            <p className="menu-label">{usesProjectBoards ? "PROJECT BOARDS" : "TEAM BOARDS"}</p>
 
             {canCreateBoard && (
               <button
@@ -250,7 +250,7 @@ export default function Sidebar() {
             <p className="boards-empty">
               {boardTeamsLoading
                 ? "Loading boards..."
-                : boardTeamsError || "No boards available."}
+                : boardTeamsError || (usesProjectBoards ? "No projects assigned." : "No team boards available.")}
             </p>
           ) : (
             <nav className="nav boards-list">

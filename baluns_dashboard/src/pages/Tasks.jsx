@@ -464,7 +464,11 @@ const employees = useMemo(() => {
       {user && !isAdmin && (
         <label>
           Task scope{" "}
-          <select value={allTasks ? "projects" : "assigned"} onChange={(event) => setAllTasks(event.target.value === "projects")}>
+          <select value={allTasks === null ? "both" : allTasks ? "projects" : "assigned"} onChange={(event) => {
+            const scope = event.target.value;
+            setAllTasks(scope === "both" ? null : scope === "projects");
+          }}>
+            <option value="both">Assigned to me and my projects</option>
             <option value="assigned">Assigned to me</option>
             <option value="projects">My projects</option>
           </select>

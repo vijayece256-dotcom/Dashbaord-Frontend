@@ -1,6 +1,9 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import Modal from "../common/Modal.jsx";
+import { useAuth } from "../../context/AuthContext.jsx";
+import { getProjectTasks, getTaskActivity, normalizeTask, taskRequest, TASK_COLUMNS } from "../../utils/taskApi.js";
 import { useProjects } from "../../context/ProjectsContext.jsx";
 import Button from "../common/Button.jsx";
 import Dropdown from "../common/Dropdown.jsx";
@@ -12,13 +15,14 @@ import {
   belongsTo,
   bucket,
   taskMembers,
+  taskActivity,
 } from "../../utils/projectTasks.js";
 import DeleteCommentDialog from "../common/DeleteCommentDialog.jsx";
 import { MentionCommentInput } from "../common/CommentMentions.jsx";
 import { commentTextContent, safeCommentHtml } from "../../utils/commentHtml.js";
-import { useComments } from "../common/useComments.js";
+import { useComments, useFocusComment } from "../common/useComments.js";
 import "./ProjectModal.css";
-import { Upload, FileUp, Pencil, Trash2 } from "lucide-react";
+import { Upload, FileUp, Pencil, Trash2, X } from "lucide-react";
 const TABS = ["Overview", "Tasks", "Activity History","Project Files",];
 
 const initials = (name = "") =>
@@ -59,18 +63,29 @@ export default function ProjectModal({
   onUpdateProject,
   onDelete,
   onLoadActivity,
+  focusCommentId,
+  readOnly = false,
   actorName = "Project Manager",
   onEdit,
   onClose,
 }) {
   const { projects, updateProject } = useProjects();
+  const { token, isAdmin, user } = useAuth();
+  const canEditDetails = !readOnly && (isAdmin || user?.isReportingManager === true);
+  const [projectDraft, setProjectDraft] = useState(null);
+  const navigate = useNavigate();
+  const canManage = isAdmin && !readOnly;
+  const [taskList, setTaskList] = useState(null);
+  const [taskListError, setTaskListError] = useState("");
+  const [taskListRetry, setTaskListRetry] = useState(0);
+  const [selectedTaskId, setSelectedTaskId] = useState(null);
   const [showUploadSoon, setShowUploadSoon] = useState(false);
   const liveProject =
     projects?.find(
       (item) => String(item.id) === String(project?.id)
     ) || project;
 
-  const saveProject = onUpdateProject || updateProject;
+  const saveProject = canEditDetails ? onUpdateProject || updateProject : null;
 
   const [tab, setTab] = useState("Overview");
   const [adding, setAdding] = useState(false);
@@ -83,6 +98,7 @@ export default function ProjectModal({
   const [editingCommentId, setEditingCommentId] = useState(null);
   const projectComments = useComments("project", liveProject?.id);
   const comments = projectComments.comments ?? [];
+  const focusedComment = useFocusComment(tab === "Overview" ? focusCommentId : null, comments);
   const commentsBusy = projectComments.loading || projectComments.saving || projectComments.comments === null;
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -145,13 +161,26 @@ export default function ProjectModal({
     return () => { cancelled = true; };
   }, [tab, liveProject?.id, onLoadActivity]);
 
+  const projectId = liveProject?.id;
+  useEffect(() => {
+    if (!token || !projectId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setTaskList(null);
+    setTaskListError("");
+    getProjectTasks(token, projectId, signal)
+      .then((items) => { if (!signal.aborted) setTaskList({ projectId, items }); })
+      .catch((error) => { if (!signal.aborted) setTaskListError(error.message); });
+    return () => controller.abort();
+  }, [token, projectId, taskListRetry]);
+
   const projectTasks = useMemo(() => {
     if (!liveProject) return [];
-
-    return tasks.filter((task) =>
-      belongsTo(task, liveProject)
-    );
-  }, [tasks, liveProject]);
+    const known = tasks.filter((task) => belongsTo(task, liveProject));
+    if (taskList?.projectId !== projectId) return known;
+    return [...taskList.items, ...known.filter((task) => !task.isServerTask)];
+  }, [tasks, liveProject, projectId, taskList]);
+  const selectedProjectTask = projectTasks.find((task) => task.id === selectedTaskId);
 
   const members = useMemo(() => {
     const assigned = (liveProject?.memberIds || [])
@@ -245,6 +274,33 @@ export default function ProjectModal({
     })),
   ];
 
+  function openProjectEditor() {
+    if (isAdmin) {
+      if (onEdit) onEdit();
+      else navigate("/projects", { state: { editProjectId: liveProject.id } });
+      return;
+    }
+    setError("");
+    setTab("Overview");
+    setProjectDraft({ name: liveProject.name || "", client: liveProject.client || "", owner: liveProject.owner || "", description: liveProject.description || "" });
+  }
+
+  async function saveProjectDetails(event) {
+    event.preventDefault();
+    if (!canUpdate || saving || !projectDraft) return;
+    setSaving(true);
+    setError("");
+    try {
+      await saveProject(liveProject.id, projectDraft);
+      setProjectDraft(null);
+      void refreshActivityItems();
+    } catch (error) {
+      setError(error.message || "Could not save project details.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function saveStatus() {
     if (
       !canUpdate ||
@@ -328,7 +384,7 @@ export default function ProjectModal({
   }
 
   async function deleteProject() {
-    if (typeof onDelete !== "function" || deleting) return;
+    if (!canManage || typeof onDelete !== "function" || deleting) return;
 
     setDeleting(true);
     setDeleteError("");
@@ -382,7 +438,10 @@ export default function ProjectModal({
                   ? "pd-tab is-active"
                   : "pd-tab"
               }
-              onClick={() => setTab(item)}
+              onClick={() => {
+                if (item !== "Tasks") setSelectedTaskId(null);
+                setTab(item);
+              }}
             >
               {item}
             </button>
@@ -399,6 +458,25 @@ export default function ProjectModal({
 
         {tab === "Overview" && (
           <div className="pd-body">
+            {canEditDetails && projectDraft && (
+              <form className="pd-card pd-wide" onSubmit={saveProjectDetails}>
+                <h4>Edit project details</h4>
+                {[["name", "Project name"], ["client", "Client"], ["owner", "Project owner"]].map(([key, label]) => (
+                  <label className="pd-label" key={key}>{label}
+                    <input className="pd-textarea" value={projectDraft[key]} required={key !== "client"}
+                      onChange={(event) => setProjectDraft({ ...projectDraft, [key]: event.target.value })} />
+                  </label>
+                ))}
+                <label className="pd-label">Description
+                  <textarea className="pd-textarea" rows={3} value={projectDraft.description}
+                    onChange={(event) => setProjectDraft({ ...projectDraft, description: event.target.value })} />
+                </label>
+                <div className="modal-actions">
+                  <Button variant="secondary" disabled={saving} onClick={() => setProjectDraft(null)}>Cancel</Button>
+                  <Button type="submit" disabled={saving}>Save project</Button>
+                </div>
+              </form>
+            )}
             <div className="pd-overview-grid">
 
               {/* PROJECT OVERVIEW */}
@@ -441,6 +519,7 @@ export default function ProjectModal({
               <section className="pd-card">
                 <h4>Project status</h4>
 
+                {canUpdate ? <>
                 <label className="pd-label">
                   Change status
                 </label>
@@ -500,11 +579,7 @@ export default function ProjectModal({
                   </button>
                 )}
 
-                {!canUpdate && (
-                  <p className="pd-hint">
-                    Project updates are unavailable.
-                  </p>
-                )}
+                </> : <p className="pd-hint">{status.title}</p>}
               </section>
 
               {/* PROJECT MEMBERS */}
@@ -515,7 +590,7 @@ export default function ProjectModal({
                     Project members ({members.length})
                   </h4>
 
-                  {candidates.length > 0 &&
+                  {canManage && candidates.length > 0 &&
                     typeof onAddMember ===
                       "function" && (
                       <button
@@ -530,7 +605,7 @@ export default function ProjectModal({
                     )}
                 </div>
 
-                {adding && (
+                {canManage && adding && (
                   <div className="pd-member-dropdown">
                     <Dropdown
                       value=""
@@ -571,7 +646,7 @@ export default function ProjectModal({
 
                         </div>
 
-                        {adding &&
+                        {canManage && adding &&
                           typeof onRemoveMember ===
                             "function" && (
                             <button
@@ -711,9 +786,12 @@ export default function ProjectModal({
                   {projectComments.error} {projectComments.comments === null && <button type="button" className="pd-link" onClick={projectComments.reload}>Retry</button>}
                 </p>}
                 {projectComments.comments && comments.length === 0 && <p className="pd-empty">No comments yet.</p>}
+                {focusCommentId && projectComments.comments && !comments.some((comment) => comment.id === focusCommentId) && <p className="pd-empty" role="status">This comment is no longer available.</p>}
                 {comments.length > 0 && <div className="pd-comments">
                   {comments.map((comment) => (
-                    <article key={comment.id} className="pd-comment">
+                    <article key={comment.id}
+                      className={comment.id === focusCommentId ? "pd-comment notification-comment-target" : "pd-comment"}
+                      ref={comment.id === focusCommentId ? focusedComment : null} tabIndex={comment.id === focusCommentId ? -1 : undefined}>
                       <div className="pd-comment-meta">
                         <strong>{comment.author}</strong>
                         <span>{fmtStamp(comment.createdAt)}{comment.editedAt && " (edited)"}</span>
@@ -774,51 +852,27 @@ export default function ProjectModal({
 
         {tab === "Tasks" && (
           <div className="pd-body">
-            {projectTasks.length === 0 ? (
-              <p className="pd-empty pd-empty--block">
-                No tasks yet. Tasks appear here when
-                you select this project while creating
-                a task.
-              </p>
-            ) : (
+            {taskListError && <p className="pd-error" role="alert">{taskListError}{" "}
+              <button type="button" className="pd-link" onClick={() => setTaskListRetry((value) => value + 1)}>Retry</button>
+            </p>}
+            {!taskList && !taskListError && token && <p className="pd-empty" role="status">Loading project tasks…</p>}
+            {selectedProjectTask ? (
+              <ProjectTaskDetails key={selectedProjectTask.id} task={selectedProjectTask} token={token}
+                onBack={() => setSelectedTaskId(null)} />
+            ) : projectTasks.length > 0 ? (
               <ul className="pd-tasks">
-                {projectTasks.map((task) => {
-                  const taskStatus = bucket(task.status);
-
-                  return (
-                    <li
-                      key={task.id}
-                      className="pd-task"
-                    >
-                      <div>
-                        <strong>
-                          {task.title ??
-                            task.name ??
-                            "Untitled task"}
-                        </strong>
-
-                        <span>
-                          {nameOf(
-                            task.assigneeId ??
-                              task.assignee
-                          )}
-                        </span>
+                {projectTasks.map((task) => (
+                  <li key={task.id}>
+                    <button type="button" className="pd-task pd-task-open" onClick={() => setSelectedTaskId(task.id)}>
+                      <div><strong>{task.title || task.name || "Untitled task"}</strong>
+                        <span>{[task.ticketId, nameOf(task.assignee)].filter(Boolean).join(" · ")}</span>
                       </div>
-
-                      <span
-                        className={`pd-chip pd-chip--${taskStatus}`}
-                      >
-                        {taskStatus === "inprogress"
-                          ? "In progress"
-                          : taskStatus === "completed"
-                          ? "Completed"
-                          : "Pending"}
-                      </span>
-                    </li>
-                  );
-                })}
+                      <span className={"pd-chip pd-chip--" + bucket(task.status)}>{taskStatusLabel(task.status)}</span>
+                    </button>
+                  </li>
+                ))}
               </ul>
-            )}
+            ) : (taskList || !token) && <p className="pd-empty pd-empty--block">No tasks assigned to this project.</p>}
           </div>
         )}
 
@@ -857,14 +911,14 @@ export default function ProjectModal({
           </p>
         </div>
 
-        <button
+        {canManage && <button
           type="button"
           className="pd-upload-btn"
           onClick={() => setShowUploadSoon(true)}
         >
           <Upload size={15} />
           Upload files
-        </button>
+        </button>}
       </div>
 
       {showUploadSoon ? (
@@ -903,7 +957,7 @@ export default function ProjectModal({
       {/* FOOTER */}
 
       <div className="modal-actions pd-actions">
-        {typeof onDelete === "function" && (
+        {canManage && typeof onDelete === "function" && (
           <Button
             variant="secondary"
             icon={Trash2}
@@ -923,12 +977,11 @@ export default function ProjectModal({
           Close
         </Button>
 
-        <Button
-          onClick={onEdit}
-          disabled={typeof onEdit !== "function"}
-        >
-          Edit project
-        </Button>
+        {canEditDetails && !projectDraft && (
+          <Button onClick={openProjectEditor}>
+            Edit project
+          </Button>
+        )}
       </div>
 
       {commentToDelete && (
@@ -972,6 +1025,66 @@ export default function ProjectModal({
   );
 }
 
+function taskStatusLabel(status) {
+  if (status === "testing") return "Testing";
+  return TASK_COLUMNS.find((column) => column.id === status)?.title || "Pending";
+}
+
+function ProjectTaskDetails({ task, token, onBack }) {
+  const [detail, setDetail] = useState(null);
+  const [activity, setActivity] = useState(null);
+  const [detailError, setDetailError] = useState("");
+  const [activityError, setActivityError] = useState("");
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    if (!task.isServerTask || !token) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setDetailError("");
+    setActivityError("");
+    taskRequest(token, "/" + encodeURIComponent(task.id), { signal })
+      .then(normalizeTask)
+      .then((item) => { if (!signal.aborted) setDetail(item); })
+      .catch((error) => { if (!signal.aborted) setDetailError(error.message); });
+    getTaskActivity(token, task.id, signal)
+      .then((items) => { if (!signal.aborted) setActivity(items.map((item) => ({
+        id: item._id,
+        text: item.message || "Task activity",
+        by: item.actorDetails?.actorName || [item.actorDetails?.firstName, item.actorDetails?.lastName].filter(Boolean).join(" ") || item.actorRole,
+        at: item.createdAt,
+      }))); })
+      .catch((error) => { if (!signal.aborted) setActivityError(error.message); });
+    return () => controller.abort();
+  }, [task.id, task.isServerTask, token, retry]);
+
+  const current = detail ?? task;
+  const history = task.isServerTask ? activity : taskActivity([task]);
+  return (
+    <section className="pd-card pd-project-task-details">
+      <div className="pd-project-task-header">
+        <div><h4>{current.title || current.name || "Untitled task"}</h4>
+          {current.ticketId && <p className="pd-hint">{current.ticketId}</p>}
+        </div>
+        <Button size="sm" variant="secondary" icon={X} onClick={onBack}>Close task</Button>
+      </div>
+      {detailError && <p className="pd-error" role="alert">{detailError}</p>}
+      <dl className="pd-project-task-fields">
+        <div><dt>Status</dt><dd>{taskStatusLabel(current.status)}</dd></div>
+        <div><dt>Assignee</dt><dd>{current.assignee || "Unassigned"}</dd></div>
+        <div><dt>Priority</dt><dd>{current.priority || "—"}</dd></div>
+        <div><dt>Start date</dt><dd>{fmtDate(current.startDate)}</dd></div>
+        <div><dt>Due date</dt><dd>{fmtDate(current.dueDate || current.endDate)}</dd></div>
+      </dl>
+      {current.description && <p className="pd-project-task-description">{commentTextContent(current.description)}</p>}
+      <h4>Task activity</h4>
+      {activityError && <p className="pd-error" role="alert">{activityError}</p>}
+      {(detailError || activityError) && <button type="button" className="pd-link" onClick={() => setRetry((value) => value + 1)}>Retry</button>}
+      {history ? <ActivityList items={history} emptyText="No task activity yet." />
+        : !activityError && <p role="status" className="pd-empty">Loading task activity…</p>}
+    </section>
+  );
+}
+
 function ActivityList({ items = [], emptyText = "No activity yet." }) {
   if (!items.length) {
     return (
@@ -985,7 +1098,7 @@ function ActivityList({ items = [], emptyText = "No activity yet." }) {
     <ol className="pd-timeline">
       {items.map((item, index) => (
         <li key={item.id ?? index}>
-          <p>{item.text}</p>
+          <p>{commentTextContent(item.text || "")}</p>
 
           <span>
             {item.by ? `${item.by} · ` : ""}

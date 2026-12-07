@@ -889,3 +889,56 @@ body,
 :root[data-theme="dark"] .detail-close:hover {
   background: #39364f;
 }
+
+/* Keep names legible on dark cards, lists, and detail panels. */
+:root[data-theme="dark"] :is(
+  .dashboard .team-name,
+  .dashboard .analytics-team-list li > span,
+  .task-modal .detail-title,
+  .task-modal .detail-person-name,
+  .task-modal .detail-comment-meta strong,
+  .employee-detail-modal .team-detail-head strong,
+  .employee-detail-modal .employee-detail-board-name strong,
+  .employee-detail-modal .employee-task strong,
+  .modal .pd-task strong,
+  .modal .pd-member-info strong,
+  .modal .pd-comment-meta strong,
+  .modal .pd-soon strong,
+  .notification-comment header strong,
+  .notification-row-text strong
+) {
+  color: var(--grey-900);
+}
+
+:root[data-theme="dark"] :is(
+  .dashboard a.team-name:hover,
+  .dashboard .team-info-button:focus-visible,
+  .dashboard .health-info-button:focus-visible,
+  .dashboard .health-alert
+) {
+  color: #f3a0bc;
+}
+
+/* Dark theme accents for text, icons and progress indicators on shared surfaces. */
+:root[data-theme="dark"] :is(.status-badge-primary, .tab-active, .stat-card-icon, .pd-chip--inprogress) {
+  background: #443044;
+  color: #ffd2e4;
+}
+:root[data-theme="dark"] :is(.status-badge-neutral, .pd-chip--pending) {
+  background: var(--surface-hover);
+  color: #ddd7e9;
+}
+:root[data-theme="dark"] :is(.status-badge-solid, .pd-chip--completed) {
+  background: #263e37;
+  color: #b5ebc6;
+}
+:root[data-theme="dark"] .status-badge-outline {
+  border-color: #bd86a4;
+  color: #ffd2e4;
+}
+:root[data-theme="dark"] .progress {
+  background: #49465e;
+}
+:root[data-theme="dark"] .progress-fill {
+  background: linear-gradient(90deg, #f3a0bc, #d48eaf);
+}

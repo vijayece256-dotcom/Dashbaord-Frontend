@@ -44,3 +44,57 @@
 
 .overdue-message { margin: 0; color: var(--grey-500); font-size: 13px; }
 .overdue-error { color: var(--burgundy-700); }
+
+:root[data-theme="dark"] .overdue-table-scroll .table th {
+  background: var(--panel-bg);
+  color: #d5cfe2;
+  border-color: var(--border);
+}
+:root[data-theme="dark"] .overdue-table-scroll .table td {
+  color: var(--grey-900);
+  border-color: var(--border);
+}
+:root[data-theme="dark"] .overdue-table-scroll .table-row-click:is(:hover, :focus-visible) {
+  background: var(--surface-hover);
+}
+:root[data-theme="dark"] .overdue-table-scroll .overdue-status-pill {
+  background: #4a2c40;
+  color: #ffc3cf;
+}
+:root[data-theme="dark"] .overdue-table-scroll :is(.overdue-task-name small, .overdue-status-cell small) {
+  color: #c8c0d5;
+}
+:root[data-theme="dark"] .overdue-error { color: #ffc3cf; }
+
+/* Keep the column headings and five full rows visible before scrolling. */
+.overdue-table-scroll {
+  --overdue-header-height: 34px;
+  --overdue-row-height: 43px;
+}
+.overdue-table-scroll .table-wrap:has(tbody > tr:nth-child(6)) {
+  max-height: calc(var(--overdue-header-height) + 5 * var(--overdue-row-height) + 1px);
+  overflow: auto;
+}
+.overdue-table-scroll .table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  box-sizing: border-box;
+  height: var(--overdue-header-height);
+  padding-block: 4px;
+  background: var(--surface);
+}
+.overdue-table-scroll .table td:not(.table-empty) {
+  box-sizing: border-box;
+  height: var(--overdue-row-height);
+  padding-block: 4px;
+  line-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.overdue-table-scroll .overdue-task-name strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.overdue-table-scroll .overdue-task-name small { line-height: 13px; }

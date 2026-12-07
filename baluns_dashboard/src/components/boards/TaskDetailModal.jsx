@@ -10,7 +10,8 @@ import { X, ImagePlus, Trash2, Pencil } from "lucide-react";
 import DeleteCommentDialog from "../common/DeleteCommentDialog.jsx";
 import { initializeCommentEditor, RichToolbar, useCommentMentions } from "../common/CommentMentions.jsx";
 import { safeCommentHtml } from "../../utils/commentHtml.js";
-import { useComments } from "../common/useComments.js";
+import { useComments, useFocusComment } from "../common/useComments.js";
+import { API_BASE_URL } from "../../config/env.js";
 import { TASK_COLUMNS } from "../../utils/taskApi.js";
 import { useEmployees } from "../../context/EmployeesContext.jsx";
 import { COLUMNS } from "../../data/columns.js";
@@ -90,10 +91,10 @@ const formatDate = (iso) =>
 const initialsOf = (name) =>
   (name || "").split(" ").filter(Boolean).map((n) => n[0]).join("").slice(0, 2).toUpperCase() || "?";
 
-export default function TaskDetailModal({ task, onUpdate, onAddComment, onEditComment, onDeleteComment, onClose, canEdit = true }) {
+export default function TaskDetailModal({ task, onUpdate, onAddComment, onEditComment, onDeleteComment, focusCommentId, onClose, canEdit = true }) {
   const taskIdentifier = task.ticketId || (task.taskNumber == null ? "" : "#" + String(task.taskNumber).padStart(3, "0"));
   const taskTitle = [taskIdentifier, task.title].filter(Boolean).join(" | ");
-  const { user: currentUser, isAdmin } = useAuth();
+  const { user: currentUser, isAdmin, token } = useAuth();
   const { projects = [] } = useProjects();
   const { boards = [], rememberTaskComments, updateTask } = useBoards();
   const { employees: accountEmployees } = useEmployees();
@@ -156,7 +157,46 @@ const employees = useMemo(
       ? { ...option, title: task.assignee, subtitle: undefined }
       : option)];
   const assigneeFallback = assigneeValue ? { title: task.assignee || assignee || "Assigned employee" } : undefined;
-  const reporterName = task.reporter || task.createdBy || (task.reporterId && findEmployee(task.reporterId)?.name);
+  const canEditReporter = Boolean(serverTask && token && teamId &&
+    (isAdmin || (currentUser?.isReportingManager === true && task.projectId)));
+  const [reporterOptions, setReporterOptions] = useState([]);
+  const [reporterMessage, setReporterMessage] = useState("");
+  const [reporterSaving, setReporterSaving] = useState(false);
+  const [updatedReporter, setUpdatedReporter] = useState(null);
+  const reporterRequest = useRef(null);
+  useEffect(() => () => reporterRequest.current?.abort(), [teamId, task.id, task.projectId, token]);
+  const reporterId = updatedReporter?.id ?? task.reporterId ?? "";
+  const reporterName = updatedReporter?.title || task.reporter || task.createdBy ||
+    (reporterId && findEmployee(reporterId)?.name);
+
+  const loadReporterOptions = async () => {
+    reporterRequest.current?.abort();
+    const controller = new AbortController();
+    reporterRequest.current = controller;
+    setReporterOptions([]);
+    setReporterMessage("Loading reporting managers…");
+    try {
+      const params = new URLSearchParams({ teamId });
+      if (task.projectId) params.set("projectId", task.projectId);
+      const response = await fetch(API_BASE_URL + "/v1/employee/manager?" + params, {
+        headers: { Authorization: "Bearer " + token },
+        signal: controller.signal,
+      });
+      const result = await response.json();
+      if (!response.ok || !Array.isArray(result)) {
+        throw new Error(result?.message || "Could not load reporting managers.");
+      }
+      if (controller.signal.aborted) return;
+      const options = result.map((manager) => ({
+        id: manager._id,
+        title: [manager.firstName, manager.lastName].filter(Boolean).join(" "),
+      })).filter((manager) => manager.id && manager.title);
+      setReporterOptions(options);
+      setReporterMessage("No reporting managers on this team.");
+    } catch (error) {
+      if (!controller.signal.aborted) setReporterMessage(error.message || "Could not load reporting managers.");
+    }
+  };
   const [comment, setComment] = useState("");
   const [editingId, setEditingId] = useState(null);
   const [editText, setEditText] = useState("");
@@ -356,6 +396,7 @@ const employees = useMemo(
   };
   const dateProblem = startDate && endDate && endDate < startDate;
   const comments = serverTask ? loadedComments ?? [] : [...(task.comments ?? [])].reverse();
+  const focusedComment = useFocusComment(focusCommentId, comments);
   const commentsBusy = savingComment || (serverTask && (apiComments.loading || apiComments.saving));
   const commentUnavailable = serverTask && loadedComments === null;
   const ownsComment = (item) => serverTask ? apiComments.owns(item)
@@ -509,10 +550,33 @@ const employees = useMemo(
 
 
                 <div className="detail-row">
-                  <span className="detail-label">Reporter</span>
-                  <span className="detail-read-only-text" title={reporterName || undefined}>
-                    {reporterName || "No reporter"}
-                  </span>
+                  <label className="detail-label" htmlFor={canEditReporter ? "detail-reporter" : undefined}>Reporter</label>
+                  {canEditReporter ? (
+                    <div className="detail-employee-dropdown">
+                      <Dropdown
+                        id="detail-reporter"
+                        compact
+                        selectedAsChips
+                        value={reporterId}
+                        selectedOption={{ title: reporterName || "No reporter" }}
+                        options={reporterOptions}
+                        onOpen={loadReporterOptions}
+                        emptyMessage={reporterMessage}
+                        disabled={reporterSaving}
+                        onChange={async (id) => {
+                          const selected = reporterOptions.find((option) => option.id === id);
+                          if (!selected || id === reporterId) return;
+                          setReporterSaving(true);
+                          if (await updateRef.current({ reporterId: id, reporter: selected.title })) setUpdatedReporter(selected);
+                          setReporterSaving(false);
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    <span className="detail-read-only-text" title={reporterName || undefined}>
+                      {reporterName || "No reporter"}
+                    </span>
+                  )}
                 </div>
 
 
@@ -569,8 +633,10 @@ const employees = useMemo(
             </p>}
             <ul className="detail-comments">
               {!commentUnavailable && comments.length === 0 && <li className="detail-hint">No updates yet.</li>}
+              {focusCommentId && loadedComments && !comments.some((c) => c.id === focusCommentId) && <li className="detail-hint" role="status">This comment is no longer available.</li>}
               {comments.map((c) => (
-                <li className="detail-comment" key={c.id}>
+                <li className={c.id === focusCommentId ? "detail-comment notification-comment-target" : "detail-comment"}
+                  key={c.id} ref={c.id === focusCommentId ? focusedComment : null} tabIndex={c.id === focusCommentId ? -1 : undefined}>
                   <span className="detail-avatar detail-avatar-lg">{initialsOf(c.author)}</span>
                   <div className="detail-comment-body">
                     <div className="detail-comment-meta">

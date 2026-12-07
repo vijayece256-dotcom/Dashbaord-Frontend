@@ -6,6 +6,7 @@ import {
   ListChecks,
 } from "lucide-react";
 
+import { featureDisplayName } from "../../utils/featureNames.js";
 import "./EmployeeDetailModal.css";
 
 const getId = (item) =>
@@ -23,6 +24,7 @@ export default function EmployeeDetailModal({
   isAdmin = false,
   onClose,
   onEdit,
+  canEdit = isAdmin,
 }) {
   if (!e) return null;
 
@@ -145,12 +147,27 @@ export default function EmployeeDetailModal({
   // FEATURE ACCESS
   // ---------------------------------------
 
-  const featureNames = new Map(features.map((feature) => [String(feature.featureCode), feature.featureName]));
+  const featureKey = (code) => String(code ?? "").trim().toLowerCase();
+  const featureNames = new Map();
+  for (const [code, name] of [
+    ...features.map((feature) => [feature.featureCode, feature.featureName]),
+    ...Object.entries(e.featureNames ?? {}),
+  ]) {
+    const key = featureKey(code);
+    const label = name?.trim();
+    if (key && label && featureKey(label) !== key) featureNames.set(key, label);
+  }
   const featureCodes = [...new Set(e.featureAccess ?? [])];
   const teamId = String(e.teamId || getId(e.team));
-  const teamBoards = teamId && e.isActive !== false && e.status !== "inactive"
-    ? boards.filter((board) => board.isTeamBoard && String(getId(board)) === teamId)
-    : [];
+  const usesTeamBoards = e.isReportingManager === true || e.userType === "admin";
+  const teamBoard = boards.find((board) => board.isTeamBoard && String(getId(board)) === teamId);
+  const teamBoardName = teamBoard?.name || teamName;
+  const accessibleBoards = e.isActive === false || e.status === "inactive"
+    ? []
+    : usesTeamBoards
+      ? (e.teamBoards?.map((board) => ({ ...board, isTeamBoard: true })) ??
+          (teamId && teamBoardName ? [{ id: teamId, name: teamBoardName, isTeamBoard: true }] : []))
+      : e.projectBoards ?? [];
 
   // ---------------------------------------
   // UI
@@ -359,7 +376,7 @@ export default function EmployeeDetailModal({
                   <tbody>
                     {featureCodes.map((code) => (
                       <tr key={code}>
-                        <td>{featureNames.get(String(code)) || code}</td>
+                        <td>{featureDisplayName(featureNames.get(featureKey(code)), code) || "—"}</td>
                         <td>{code}</td>
                       </tr>
                     ))}
@@ -372,21 +389,21 @@ export default function EmployeeDetailModal({
           <div className="team-panel">
             <div className="employee-detail-section-head">
               <h3><Kanban size={17} /> Board access</h3>
-              <span className="employee-access-count">{teamBoards.length} {teamBoards.length === 1 ? "board" : "boards"}</span>
+              <span className="employee-access-count">{accessibleBoards.length} {accessibleBoards.length === 1 ? "board" : "boards"}</span>
             </div>
-            {teamBoards.length ? (
+            {accessibleBoards.length ? (
               <div className="employee-detail-board-list">
-                {teamBoards.map((board) => (
+                {accessibleBoards.map((board) => (
                   <div className="employee-detail-board" key={getId(board)}>
                     <div className="employee-detail-board-name">
                       <span className="employee-detail-board-icon"><Kanban size={17} /></span>
                       <strong>{board.name}</strong>
                     </div>
-                    <span className="employee-board-status allowed">Assigned team</span>
+                    <span className="employee-board-status allowed">{board.isTeamBoard ? "Team access" : "Project access"}</span>
                   </div>
                 ))}
               </div>
-            ) : <p className="team-muted">No team board available.</p>}
+            ) : <p className="team-muted">No assigned boards.</p>}
           </div>
 
           {/* ASSIGNED TASK LIST */}
@@ -435,7 +452,7 @@ export default function EmployeeDetailModal({
         {/* FIXED FOOTER */}
 
         <div className="team-dialog-actions employee-detail-footer">
-          {isAdmin && (
+          {canEdit && typeof onEdit === "function" && (
             <button
               type="button"
               className="team-btn secondary"

@@ -52,9 +52,9 @@ export function AuthProvider({ children }) {
   const refreshIfExpired = useCallback(() => {
     const current = sessionRef.current;
     if (!current || Date.parse(current.expiresAt) > Date.now()) return;
-    if (refreshRequest.current?.session === current) return refreshRequest.current.promise;
+    if (refreshRequest.current?.session.token === current.token) return refreshRequest.current.promise;
     if (!current.refreshToken) {
-      setSession((previous) => previous === current ? null : previous);
+      setSession((previous) => previous?.token === current.token ? null : previous);
       return;
     }
 
@@ -66,14 +66,14 @@ export function AuthProvider({ children }) {
           body: JSON.stringify({ refreshtoken: current.refreshToken }),
         });
         if (response.status === 401 || response.status === 403) {
-          setSession((previous) => previous === current ? null : previous);
+          setSession((previous) => previous?.token === current.token ? null : previous);
           return;
         }
         if (!response.ok) return;
 
         const data = await response.json();
         const decoded = jwtDecode(data.token);
-        setSession((previous) => previous === current ? {
+        setSession((previous) => previous?.token === current.token ? {
           ...previous,
           token: data.token,
           refreshToken: data.refreshtoken ?? previous.refreshToken,
@@ -88,7 +88,7 @@ export function AuthProvider({ children }) {
       } catch {
         // A health check or returning to the tab can retry after a network failure.
       } finally {
-        if (refreshRequest.current?.session === current) refreshRequest.current = null;
+        if (refreshRequest.current?.session.token === current.token) refreshRequest.current = null;
       }
     })();
     refreshRequest.current = { session: current, promise };
@@ -134,6 +134,58 @@ export function AuthProvider({ children }) {
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [refreshIfExpired]);
+
+  const accessToken = session?.token;
+  const employeeSession = session?.user?.role === "employee" && !session.user.mustChangePassword;
+  useEffect(() => {
+    if (!accessToken || !employeeSession || serverStatus !== "online") return;
+    const controller = new AbortController();
+    let checking = false;
+
+    const syncProfile = async () => {
+      if (checking || document.visibilityState === "hidden") return;
+      checking = true;
+      try {
+        const response = await fetch(API_BASE_URL + "/v1/auth/profile", {
+          headers: { Authorization: "Bearer " + accessToken },
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (response.status === 403) {
+          setSession((current) => current?.token === accessToken ? null : current);
+          return;
+        }
+        if (!response.ok) return;
+        const { profile } = await response.json();
+        if (controller.signal.aborted || !Array.isArray(profile?.featureAccess)) return;
+
+        setSession((current) => {
+          if (current?.token !== accessToken) return current;
+          const featureAccess = profile.featureAccess;
+          const isReportingManager = parseReportingManager(profile.isReportingManager) ?? current.user.isReportingManager;
+          const team = profile.team?.name ?? "";
+          if (JSON.stringify(featureAccess) === JSON.stringify(current.user.featureAccess) &&
+              isReportingManager === current.user.isReportingManager && team === current.user.team) return current;
+          return { ...current, user: { ...current.user, featureAccess, isReportingManager, team } };
+        });
+      } catch {
+        // Retry at the next check or when the employee returns to the tab.
+      } finally {
+        checking = false;
+      }
+    };
+
+    void syncProfile();
+    const timer = setInterval(syncProfile, 15000);
+    document.addEventListener("visibilitychange", syncProfile);
+    window.addEventListener("focus", syncProfile);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", syncProfile);
+      window.removeEventListener("focus", syncProfile);
+    };
+  }, [accessToken, employeeSession, serverStatus]);
 
   // ---------- Sign in / out ----------
 

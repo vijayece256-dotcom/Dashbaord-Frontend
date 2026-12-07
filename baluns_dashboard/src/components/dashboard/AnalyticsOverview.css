@@ -112,3 +112,19 @@
   .analytics-overview { width: 100%; height: auto; min-height: 210px; overflow: visible; }
   .analytics-summary-statuses { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+:root[data-theme="dark"] .analytics-overview .tab { color: #c8c0d5; }
+:root[data-theme="dark"] .analytics-overview .tab:hover { color: var(--grey-900); }
+:root[data-theme="dark"] .analytics-overview .tab-active { background: #443044; color: #ffd2e4; }
+:root[data-theme="dark"] .analytics-overview .analytics-summary-statuses > div {
+  background: var(--surface-hover);
+  color: var(--grey-900);
+}
+:root[data-theme="dark"] .analytics-overview .analytics-summary-statuses span { color: #d5cfe2; }
+:root[data-theme="dark"] .analytics-overview .analytics-summary-overdue {
+  background: #4a2c40;
+  color: #ffc3cf;
+}
+:root[data-theme="dark"] .analytics-overview .analytics-summary-overdue span { color: inherit; }
+:root[data-theme="dark"] .analytics-team-list strong,
+:root[data-theme="dark"] .analytics-overview-state .analytics-overview-error { color: #f6b7d2; }

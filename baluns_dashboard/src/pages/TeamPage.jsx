@@ -10,6 +10,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 
+import { API_BASE_URL } from "../config/env.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useEmployees } from "../context/EmployeesContext.jsx";
 import { useProjects } from "../context/ProjectsContext.jsx";
@@ -72,10 +73,14 @@ export default function TeamPage() {
   const { projects = [], refreshProjects, error: projectsError } = useProjects();
   const { boards = [] } = useBoards();
 
+
   const { isAdmin, token, user } = useAuth();
   const { key: navigationKey } = useLocation();
   const loadsManagerEmployees = !isAdmin && user?.isReportingManager === true &&
     String(user?.userType ?? user?.role ?? "").trim().toLowerCase() === "employee";
+  const managerTeam = normalize(user?.team);
+  const projectBoardOptions = projects.filter((project) => !loadsManagerEmployees ||
+    (managerTeam && project.teamNames?.some((name) => normalize(name) === managerTeam)));
   const [managerEmployees, setManagerEmployees] = useState(null);
   const employees = loadsManagerEmployees ? managerEmployees?.items ?? [] : adminEmployees;
   const loading = loadsManagerEmployees ? managerEmployees === null : adminLoading;
@@ -96,8 +101,8 @@ export default function TeamPage() {
   }, [loadsManagerEmployees, navigationKey, getActiveEmployees]);
 
   useEffect(() => {
-    if (loadsManagerEmployees) void refreshProjects();
-  }, [loadsManagerEmployees, navigationKey, refreshProjects]);
+    if (isAdmin || loadsManagerEmployees) void refreshProjects();
+  }, [isAdmin, loadsManagerEmployees, navigationKey, refreshProjects]);
 
   // ---------------------------------------
   // STATE
@@ -376,7 +381,7 @@ export default function TeamPage() {
   };
 
   const handleEdit = async (employee) => {
-    if (!isAdmin) return;
+    if (!isAdmin && !loadsManagerEmployees) return;
 
     detailRequestId.current += 1;
     setSelected(null);
@@ -387,11 +392,33 @@ export default function TeamPage() {
       const detail = await fetchEmployee(getId(employee));
 
       full = mergeEmployee(employee, detail);
-    } catch {
-      // Use employee list data if detail request fails.
+    } catch (error) {
+      setNotice({ title: "Unable to open employee", message: error.message || "Employee details could not be loaded." });
+      return;
     }
 
-    setEditing(full);
+    const currentProject = projects.find((project) => full.projectList?.includes(project.projectID));
+    setEditing({ ...full, projectId: full.projectId || currentProject?.id || "" });
+  };
+
+  const saveTeamEmployeeProfile = async (employee, changes) => {
+    if (!loadsManagerEmployees) throw new Error("Reporting manager access is required.");
+    const id = getId(employee);
+    const response = await fetch(API_BASE_URL + "/v1/employee/" + encodeURIComponent(id), {
+      method: "PUT",
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      body: JSON.stringify(changes),
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(result?.message || "Could not update employee details.");
+    try {
+      const items = await getActiveEmployees();
+      setManagerEmployees({ items });
+    } catch {
+      setManagerEmployees((previous) => ({ ...previous, items: previous?.items?.map((item) =>
+        getId(item) === id ? { ...item, firstname: changes.firstname, lastname: changes.lastname,
+          name: changes.firstname + " " + changes.lastname, phonenumber: changes.phonenumber } : item) }));
+    }
   };
 
   const handleDeleteRequest = (employee) => {
@@ -406,17 +433,20 @@ export default function TeamPage() {
   // ---------------------------------------
 
   const handleSave = async (data) => {
-    if (!isAdmin) {
-      return {
-        ok: false,
-        error: "Administrator access is required.",
-      };
-    }
-
     const isEdit = Boolean(getId(editing));
+    if (!isAdmin && !(loadsManagerEmployees && isEdit)) return { ok: false, error: "Employee edit access is required." };
 
     try {
-      const result = await saveEmployee(data);
+      const result = isAdmin ? await saveEmployee(data) : await saveTeamEmployeeProfile(editing, {
+        employee_code: data.employee_code,
+        firstname: data.firstname, lastname: data.lastname,
+        phonenumber: data.phonenumber, phonenumber2: data.phonenumber2,
+        emailaddress: data.emailaddress, teamId: data.teamId, designationId: data.designationId,
+        isActive: data.isActive, isAccount: true, isEmployee: true,
+        featureAccess: data.featureAccess,
+        boardChanges: data.boardChanges,
+        projectId: data.projectId && data.projectId !== editing.projectId ? data.projectId : undefined,
+      }).then(() => ({ ok: true }));
 
       if (result?.ok !== true) {
         return {
@@ -426,6 +456,7 @@ export default function TeamPage() {
       }
 
       setEditing(undefined);
+      if (data.boardChanges) void refreshProjects();
 
       setNotice({
         title: isEdit ? "Employee updated" : "Employee added",
@@ -633,22 +664,25 @@ export default function TeamPage() {
           isAdmin={isAdmin}
           onClose={handleCloseDetails}
           onEdit={handleEdit}
+          canEdit={isAdmin || loadsManagerEmployees}
         />
       )}
 
       {/* ADD / EDIT EMPLOYEE MODAL */}
 
-      {isAdmin && editing !== undefined && (
+      {editing !== undefined && (isAdmin || (loadsManagerEmployees && editing)) && (
         <EmployeeFormModal
           key={getId(editing) || "new-employee"}
           employee={editing}
+          managerEdit={loadsManagerEmployees}
           accounts={accounts}
           accountsLoading={accountsLoading}
           accountsError={accountsError}
           features={features}
-          featuresLoading={featuresLoading}
-          featuresError={featuresError}
-          boards={boards}
+          featuresLoading={!loadsManagerEmployees && featuresLoading}
+          featuresError={loadsManagerEmployees ? "" : featuresError}
+          boards={projectBoardOptions}
+          teamBoards={boards.filter((board) => board.isTeamBoard)}
           projects={projects}
           onClose={() => setEditing(undefined)}
           onSave={handleSave}
