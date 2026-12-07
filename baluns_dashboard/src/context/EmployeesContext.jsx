@@ -78,19 +78,13 @@ const normalizeEmployee = (raw = {}) => {
     ? raw.projectId
     : null;
 
-  const manager = isObject(raw.manager_id)
-    ? raw.manager_id
-    : isObject(raw.manager)
-    ? raw.manager
-    : null;
-
-  const managerName = manager
-    ? `${manager.firstName ?? manager.firstname ?? ""} ${
-        manager.lastName ?? manager.lastname ?? ""
-      }`.trim() || manager.name || ""
-    : typeof raw.manager === "string"
-    ? raw.manager
-    : "";
+  const manager = isObject(raw.manager) ? raw.manager : raw.manager_id;
+  const managerName = [
+    manager?.firstName ?? manager?.firstname ?? manager?.first_name,
+    manager?.lastName ?? manager?.lastname ?? manager?.last_name,
+  ].filter(Boolean).join(" ").trim() ||
+    manager?.name ||
+    (typeof raw.manager === "string" ? raw.manager : "");
 
   const featureAccess = normalizeFeatureAccess(raw.featureAccess);
 
@@ -154,6 +148,14 @@ const normalizeEmployee = (raw = {}) => {
 
     // These are actual backend codes, e.g. BF-001.
     featureAccess,
+    featureNames: Object.fromEntries(
+      (Array.isArray(raw.featureAccess) ? raw.featureAccess : [])
+        .filter((feature) => feature?.featureCode && feature?.featureName)
+        .map((feature) => [feature.featureCode, feature.featureName])
+    ),
+    teamBoardIds: Array.isArray(raw.teamBoardIds) ? raw.teamBoardIds.map(pickId).filter(Boolean) : undefined,
+    teamBoards: Array.isArray(raw.teamBoards) ? raw.teamBoards : undefined,
+    projectBoards: Array.isArray(raw.boardAccess) ? raw.boardAccess.filter((board) => board?.name) : [],
 
     boardAccess: Array.isArray(raw.boardAccess)
       ? raw.boardAccess.map(pickId).filter(Boolean)
@@ -238,9 +240,8 @@ const buildRequestBody = (data) => ({
   // Send backend feature codes directly.
   featureAccess: normalizeFeatureAccess(data.featureAccess),
 
-  boardAccess: Array.isArray(data.boardAccess)
-    ? data.boardAccess
-    : [],
+  boardChanges: data.boardChanges,
+  teamBoardIds: data.teamBoardIds,
 });
 
 // ---------------------------------------
@@ -367,6 +368,18 @@ export function EmployeesProvider({ children }) {
   // FETCH EMPLOYEES + ACCOUNTS
   // ONE REQUEST
   // ---------------------------------------
+
+  const getActiveEmployees = useCallback(async (signal, filters = {}) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters)) {
+      if (value) params.set(key, value);
+    }
+    const query = params.toString();
+    const result = await request(query ? `${EMPLOYEE_ACCOUNTS_PATH}&${query}` : EMPLOYEE_ACCOUNTS_PATH, { signal });
+    const items = result?.activeEmployee ?? result?.data?.activeEmployee;
+    if (!Array.isArray(items)) throw new Error("The employee response did not include activeEmployee.");
+    return items.map(normalizeEmployee);
+  }, [request]);
 
   const fetchEmployees = useCallback(async () => {
     if (!token || !isAdmin) {
@@ -584,6 +597,7 @@ export function EmployeesProvider({ children }) {
       featuresError,
 
       refreshEmployees: fetchEmployees,
+      getActiveEmployees,
       fetchAccounts: fetchEmployees,
 
       refreshFeatures: fetchFeatures,
@@ -603,6 +617,7 @@ export function EmployeesProvider({ children }) {
       featuresLoading,
       featuresError,
       fetchEmployees,
+      getActiveEmployees,
       fetchFeatures,
       fetchEmployee,
       saveEmployee,

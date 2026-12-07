@@ -5,6 +5,7 @@ import {
   useLocation,
 } from "react-router-dom";
 import { API_BASE_URL } from "../../config/env.js";
+import { EMPLOYEE_DETAILS_FEATURE, featureDisplayName } from "../../utils/featureNames.js";
 
 import {
   LayoutDashboard,
@@ -25,6 +26,7 @@ import { useBoards } from "../../context/BoardsContext.jsx";
 import { useAuth } from "../../context/AuthContext.jsx";
 import CreateBoardModal from "../boards/CreateBoardModal.jsx";
 
+import { useNotifications } from "../../context/NotificationContext.jsx";
 import "./Sidebar.css";
 
 const menu = [
@@ -32,7 +34,7 @@ const menu = [
     to: "/dashboard",
     label: "Dashboard",
     icon: LayoutDashboard,
-    feature: "dashboard",
+    alwaysVisible: true,
   },
   {
     to: "/tasks",
@@ -48,7 +50,7 @@ const menu = [
   },
   {
     to: "/team",
-    label: "Employee Details",
+    label: EMPLOYEE_DETAILS_FEATURE,
     icon: Users,
     feature: "team",
   },
@@ -63,10 +65,10 @@ const menu = [
 const normalize = (value) =>
   String(value ?? "").trim().toLowerCase();
 
-const getFeatureCode = (item) =>
+const getFeatureNames = (item) =>
   typeof item === "object"
-    ? item?.code ?? item?.key ?? item?.name ?? item?._id
-    : item;
+    ? [item?.featureName, item?.name, item?.featureCode, item?.code, item?.key]
+    : [item];
 
 function hasFeatureAccess(user, feature) {
   if (!user) return false;
@@ -81,17 +83,18 @@ function hasFeatureAccess(user, feature) {
   }
 
   return featureAccess.some(
-    (item) =>
-      normalize(getFeatureCode(item)) === normalize(feature)
+    (item) => getFeatureNames(item).some((name) => normalize(featureDisplayName(name)) === normalize(featureDisplayName(feature)))
   );
 }
 
 export default function Sidebar() {
+  const { unread } = useNotifications();
   const navigate = useNavigate();
   const location = useLocation();
 
   const {
     boards = [],
+    usesProjectBoards,
     boardTeamsLoading,
     boardTeamsError,
     addBoard,
@@ -117,7 +120,9 @@ export default function Sidebar() {
     [currentUser?.role, currentUser?.userType].some(
       (role) => normalize(role).replace(/[\s_-]/g, "") === "reportingmanager"
     );
-  const canCreateBoard = isAdmin || isReportingManager;
+  const canViewEmployeeDetails = currentUser?.isReportingManager === true &&
+    normalize(currentUser?.userType ?? currentUser?.role) === "employee";
+  const canCreateBoard = !usesProjectBoards && (isAdmin || isReportingManager);
 
   const [showCreate, setShowCreate] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
@@ -138,9 +143,12 @@ export default function Sidebar() {
     ? menu
     : !currentUser
       ? []
-      : menu.filter((item) => hasFeatureAccess(currentUser, item.feature));
+      : menu.filter((item) => item.alwaysVisible ||
+        (item.feature === "team" && canViewEmployeeDetails) ||
+        hasFeatureAccess(currentUser, item.feature));
 
   const boardViewAllowed =
+    usesProjectBoards ||
     canCreateBoard ||
     boards.length > 0 ||
     hasFeatureAccess(currentUser, "boards");
@@ -223,7 +231,7 @@ export default function Sidebar() {
       {boardViewAllowed && (
         <div className="boards-section">
           <div className="boards-head">
-            <p className="menu-label">BALUNS TASK BOARD</p>
+            <p className="menu-label">{usesProjectBoards ? "PROJECT BOARDS" : "TEAM BOARDS"}</p>
 
             {canCreateBoard && (
               <button
@@ -242,7 +250,7 @@ export default function Sidebar() {
             <p className="boards-empty">
               {boardTeamsLoading
                 ? "Loading boards..."
-                : boardTeamsError || "No boards available."}
+                : boardTeamsError || (usesProjectBoards ? "No projects assigned." : "No team boards available.")}
             </p>
           ) : (
             <nav className="nav boards-list">
@@ -253,12 +261,12 @@ export default function Sidebar() {
                 >
                   <NavLink to={`/boards/${board.id}`}>
                     <Kanban size={20} />
-                    <span className="board-name">
+                    <span className="board-name" title={board.name}>
                       {board.name}
                     </span>
                   </NavLink>
 
-                  {isAdmin && !board.isTeamBoard && (
+                  {isAdmin && !board.isTeamBoard && !board.isProjectBoard && (
                     <button
                       type="button"
                       className="sidebar-board-delete"
@@ -290,9 +298,10 @@ export default function Sidebar() {
             <span>Announcements</span>
           </NavLink>
 
-          <NavLink to="/notifications">
+          <NavLink to="/notifications" aria-label={unread ? `Notifications, ${unread} unread` : "Notifications"}>
             <Bell size={20} />
             <span>Notifications</span>
+            {unread > 0 && <span className="sidebar-notification-count" aria-hidden="true">{unread}</span>}
           </NavLink>
 
           <NavLink to="/settings">

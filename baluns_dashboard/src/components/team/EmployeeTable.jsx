@@ -21,10 +21,29 @@ export default function EmployeeTable({
   onEdit,
   onDelete,
 }) {
-  const projectName = (e) =>
-    projects.find((p) => String(getId(p)) === String(e.projectId))?.name ||
-    e.project ||
-    "—";
+  const currentProjects = (employee) => {
+    const codes = [employee.projectList, employee.productList, employee.projectCode, employee.projectCodes].find(Array.isArray) ?? [];
+    const labels = codes.map((code) => typeof code === "string" ? code.trim() : "").filter(Boolean);
+    if (labels.length > 5) {
+      const remaining = labels.length - 1;
+      return (
+        <span className="team-project-summary" title={labels.join(", ")}>
+          <span className="team-role">{labels[0]}</span>
+          <span className="team-project-count" aria-label={`${remaining} more projects`}>+{remaining}</span>
+        </span>
+      );
+    }
+    if (labels.length) {
+      return (
+        <span className="team-project-codes">
+          {labels.map((code, index) => <span className="team-role" key={`${code}-${index}`}>{code}</span>)}
+        </span>
+      );
+    }
+    return projects.find((project) => String(getId(project)) === String(employee.projectId))?.name ||
+      employee.project ||
+      "—";
+  };
 
   return (
     <div className="team-table-wrap">
@@ -70,7 +89,7 @@ export default function EmployeeTable({
 
               <td>{e.team || "—"}</td>
 
-              <td>{projectName(e)}</td>
+              <td>{currentProjects(e)}</td>
 
               <td>
                 <span

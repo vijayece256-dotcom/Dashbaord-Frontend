@@ -1,56 +1,82 @@
-import { useMemo } from "react";
-import { Layers, Play, Check, Pause, Users } from "lucide-react";
-import { useBoards } from "../context/BoardsContext.jsx";
-import { useEmployees } from "../context/EmployeesContext.jsx";
-import { useProjects } from "../context/ProjectsContext.jsx";
-import { buildDashboardStats } from "../utils/dashboardStats.js";
-import PageSkeleton from "../components/common/PageSkeleton.jsx";
-import StatCard from "../components/common/StatCard.jsx";
+import { useEffect, useState } from "react";
+import { useAuth } from "../context/AuthContext.jsx";
+import { API_BASE_URL } from "../config/env.js";
+import AnalyticsOverview from "../components/dashboard/AnalyticsOverview.jsx";
+import OnTimeRate from "../components/dashboard/OnTimeRate.jsx";
 import DeliveryHealth from "../components/dashboard/DeliveryHealth.jsx";
 import TeamPerformance from "../components/dashboard/TeamPerformance.jsx";
-import HoldProjects from "../components/dashboard/HoldProjects.jsx";
+import OverdueDetails from "../components/dashboard/OverdueDetails.jsx";
 import "./Dashboard.css";
 
 export default function Dashboard() {
-  const { boards } = useBoards();
-  const { projects = [], loading: projectsLoading } = useProjects();
-  const { employees = [], loading: employeesLoading } = useEmployees();
+  const { token, user } = useAuth();
+  const showPerformance = !(
+    String(user?.role ?? "").trim().toLowerCase() === "employee" &&
+    user?.isReportingManager === false
+  );
+  const [analytics, setAnalytics] = useState(null);
+  const [analyticsLoading, setAnalyticsLoading] = useState(true);
+  const [analyticsError, setAnalyticsError] = useState("");
 
-const stats = useMemo(
-  () => buildDashboardStats(boards, projects, employees),
-  [boards, projects, employees]
-);
+  useEffect(() => {
+    if (!token) {
+      setAnalytics(null);
+      setAnalyticsLoading(false);
+      return undefined;
+    }
 
+    const controller = new AbortController();
+    setAnalyticsLoading(true);
+    setAnalyticsError("");
 
-  const percentOfProjects = (n) =>
-    stats.projectTotal ? `${Math.round((n / stats.projectTotal) * 100)}% of projects` : "No projects yet";
+    fetch(`${API_BASE_URL}/v1/analytics`, {
+      headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const body = await response.json().catch(() => null);
+        if (!response.ok) throw new Error(body?.message || `Unable to load analytics (${response.status}).`);
+        const payload = body?.data && !Array.isArray(body.data)
+          ? { ...body, ...body.data }
+          : body;
+        const analytics = payload?.analytics
+          ? { ...payload, ...payload.analytics }
+          : payload;
+        return Array.isArray(analytics?.teamPerformance)
+          ? {
+              ...analytics,
+              teamPerformance: analytics.teamPerformance.map((team) =>
+                team?.scoreStatus === "N/A" ? { ...team, teamScore: null } : team
+              ),
+            }
+          : analytics;
+      })
+      .then((data) => setAnalytics(data))
+      .catch((requestError) => {
+        if (requestError.name !== "AbortError") setAnalyticsError(requestError.message || "Unable to load analytics.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setAnalyticsLoading(false);
+      });
 
-  if (projectsLoading || employeesLoading) {
-    return <PageSkeleton variant="dashboard" />;
-  }
+    return () => controller.abort();
+  }, [token]);
 
   return (
     <div className="dashboard">
-      <section className="dash-stats">
-        <StatCard icon={Layers} label="Total projects" value={stats.projectTotal} note="All projects" />
-        <StatCard icon={Play} label="In progress" value={stats.inProgress} note={percentOfProjects(stats.inProgress)} />
-        <StatCard icon={Check} label="Completed" value={stats.completed} note={percentOfProjects(stats.completed)} />
-        <StatCard icon={Pause} label="On hold" value={stats.holdProjects.length} note={percentOfProjects(stats.holdProjects.length)} />
-        <StatCard
-          icon={Users}
-          label="Total employees"
-          value={stats.employees}
-          note={`Across ${stats.teams} ${stats.teams === 1 ? "team" : "teams"}`}
-        />
-      </section>
+      <div className={showPerformance ? "dashboard-overview-row" : "dashboard-overview-row dashboard-overview-row-single"}>
+        <AnalyticsOverview analytics={analytics} loading={analyticsLoading} error={analyticsError} showTeams={showPerformance} />
+        {showPerformance && <OnTimeRate analytics={analytics} loading={analyticsLoading} />}
+      </div>
 
-      <section className="dash-main">
-        <div className="dash-left">
-          <DeliveryHealth stats={stats} />
-          <TeamPerformance teams={stats.byTeam} />
-        </div>
-        <HoldProjects stats={stats} />
-      </section>
+      {showPerformance && (
+        <section className="dash-main">
+          <DeliveryHealth performance={analytics?.overallPerformance ?? analytics} loading={analyticsLoading} error={analyticsError} />
+          <TeamPerformance teams={analytics?.teamPerformance} loading={analyticsLoading} error={analyticsError} />
+        </section>
+      )}
+
+      <OverdueDetails />
     </div>
   );
 }

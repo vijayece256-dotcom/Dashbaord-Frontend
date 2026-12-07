@@ -43,7 +43,7 @@
 //     }
 //     if ((e.key === "Enter" || e.key === " ") && open) {
 //       e.preventDefault();
-//       choose(options[active].id);
+//       if (options[active]) choose(options[active].id);
 //     }
 //   };
 
@@ -88,9 +88,12 @@ import { ChevronDown, Check } from "lucide-react";
 import "./Dropdown.css";
 
 export default function Dropdown({
+  id,
   value,
   options,
   onChange,
+  onOpen,
+  emptyMessage,
   label,
   compact = false,
   className = "",
@@ -133,6 +136,7 @@ export default function Dropdown({
       : options.findIndex((option) => String(option.id) === String(value));
     setActive(Math.max(0, selectedIndex));
     setOpen(true);
+    onOpen?.();
   };
 
   const choose = (id) => {
@@ -157,13 +161,14 @@ export default function Dropdown({
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       if (!open) return openMenu();
+      if (!options.length) return;
       const step = e.key === "ArrowDown" ? 1 : -1;
       setActive((i) => (i + step + options.length) % options.length);
       return;
     }
     if ((e.key === "Enter" || e.key === " ") && open) {
       e.preventDefault();
-      choose(options[active].id);
+      if (options[active]) choose(options[active].id);
     }
   };
 
@@ -174,6 +179,7 @@ export default function Dropdown({
       onKeyDown={onKeyDown}
     >
       <button
+        id={id}
         type="button"
         className={`dropdown-trigger ${open ? "dropdown-trigger-open" : ""}`}
         aria-haspopup="listbox"
@@ -207,6 +213,9 @@ export default function Dropdown({
 
       {open && (
         <ul className="dropdown-menu" role="listbox" aria-multiselectable={multiple || undefined}>
+          {!options.length && emptyMessage && (
+            <li className="dropdown-option" role="option" aria-disabled="true">{emptyMessage}</li>
+          )}
           {options.map((o, i) => {
             const selected = multiple
               ? selectedIds.includes(String(o.id))

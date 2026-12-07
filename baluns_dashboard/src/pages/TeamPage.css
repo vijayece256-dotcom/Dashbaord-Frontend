@@ -1,1 +1,29 @@
 @import '../components/team/Team.css';
+
+.team-search-loader {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 140px;
+  color: var(--grey-500);
+}
+
+.team-search-spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--border);
+  border-top-color: var(--burgundy-500);
+  border-radius: 50%;
+  animation: team-search-spin 0.8s linear infinite;
+}
+
+.team-page .team-footer[hidden] { display: none; }
+
+@keyframes team-search-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .team-search-spinner { animation: none; }
+}

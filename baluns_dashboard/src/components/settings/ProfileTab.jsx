@@ -3,6 +3,7 @@ import { KeyRound, ShieldCheck } from "lucide-react";
 import { useAuth } from "../../context/AuthContext.jsx";
 import { titleOf } from "../../data/roles.js";
 import { PASSWORD_RULES, passwordIsValid } from "../../utils/passwordRules.js";
+import { featureDisplayName } from "../../utils/featureNames.js";
 import Card from "../common/Card.jsx";
 import Avatar from "../common/Avatar.jsx";
 import Input from "../common/Input.jsx";
@@ -118,7 +119,7 @@ export default function ProfileTab() {
         ) : featureAccess.length ? (
           <div className="profile-feature-list">
             {featureAccess.map((feature) => (
-              <span className="profile-feature-chip" key={feature}>{feature}</span>
+              <span className="profile-feature-chip" key={feature}>{featureDisplayName(feature)}</span>
             ))}
           </div>
         ) : (

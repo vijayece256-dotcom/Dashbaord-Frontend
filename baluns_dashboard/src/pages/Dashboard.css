@@ -1,10 +1,27 @@
+.dashboard .dashboard-overview-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+}
+
+.dashboard .dashboard-overview-row-single { grid-template-columns: minmax(0, 1fr); }
+.dashboard .dashboard-overview-row > :is(.analytics-overview, .on-time-rate-card) {
+  width: auto;
+  height: auto;
+  min-height: 0;
+  align-self: stretch;
+}
+
+.dashboard .analytics-team-list { max-height: none; overflow: visible; }
+
 .dashboard {
     display: flex;
     flex-direction: column;
     gap: 14px;
     flex: 1 1 0;
+    min-width: 0;
     min-height: 0;
-    overflow: hidden;
+    align-self: flex-start;
   }
   
   .dash-stats {
@@ -16,42 +33,68 @@
   
   .dash-main {
     display: grid;
-    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 14px;
   
     align-items: stretch;
     min-width: 0;
     min-height: 0;
-    flex: 1 1 0;
-    overflow: hidden;
+    flex: 0 0 auto;
   }
-  
-  .dash-left {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    min-width: 0;
-    min-height: 0;
-    overflow: hidden;
-  }
+
+  .dashboard .dash-main > :is(.overall-performance, .team-perf) { height: auto; max-height: none; overflow: visible; }
+  .dashboard .team-list { overflow: visible; }
+  .dashboard .overdue-details-card { flex: 0 0 auto; overflow: visible; }
+  .dashboard .overdue-table-scroll { overflow: visible; }
   
   .dash-main > .hold {
     min-width: 0;
   }
+
+  /* Let the performance info bubbles paint above adjacent dashboard cards. */
+  .dash-main:has(.health-info-wrap:hover),
+  .dash-main:has(.health-info-button:focus-visible),
+  .dash-main:has(.team-info-wrap:hover),
+  .dash-main:has(.team-info-button:focus-visible) {
+    overflow: visible;
+  }
+
+  .dash-main > .team-perf:has(.team-info-wrap:hover),
+  .dash-main > .team-perf:has(.team-info-button:focus-visible) { position: relative; z-index: 2; }
   @media (max-width: 1300px) {
     .dash-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   }
   
   @media (max-width: 1000px) {
     .dash-main { grid-template-columns: 1fr; }
-  .dashboard { flex: 0 0 auto; min-height: 100%; overflow: visible; }
-  .dash-main { flex: 0 0 auto; min-height: auto; overflow: visible; }
   }
   
   @media (max-width: 700px) {
+    .dashboard .dashboard-overview-row { grid-template-columns: minmax(0, 1fr); }
     .dash-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   
   @media (max-width: 480px) {
     .dash-stats { grid-template-columns: 1fr; }
   }
+
+.dashboard { align-self: stretch; }
+
+@media (min-width: 1001px) and (max-height: 850px) {
+  .content:has(> .dashboard) { padding: 12px 16px; }
+  .dashboard,
+  .dashboard .dashboard-overview-row,
+  .dashboard .dash-main { gap: 10px; }
+
+  .dashboard :is(.analytics-overview, .on-time-rate-card, .overall-performance, .team-perf, .overdue-details-card) {
+    padding: 12px 16px;
+  }
+  .dashboard .on-time-rate-card h2 { font-size: 64px; }
+  .dashboard .analytics-summary-total { margin-bottom: 7px; }
+  .dashboard .analytics-summary-statuses { gap: 5px; }
+  .dashboard .analytics-summary-statuses > div { padding-block: 5px; }
+  .dashboard .dash-card-title,
+  .dashboard .overdue-details-card .card-head { margin-bottom: 10px; }
+  .dashboard .health-ring { width: 128px; height: 128px; }
+  .dashboard .team-list { gap: 10px; }
+}

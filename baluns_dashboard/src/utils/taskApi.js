@@ -9,19 +9,26 @@ export const TASK_COLUMNS = COLUMNS.map((column) => column.id === "testing"
 
 const personName = (person) => [person?.firstName ?? person?.firstname, person?.lastName ?? person?.lastname]
   .filter(Boolean).join(" ");
+const employeeIdOf = (value) => typeof value === "string" ? value.trim() : "";
 
-export function normalizeTask(raw) {
+export function normalizeTask(response) {
+  const raw = response.task ?? response.data?.task ?? response.data ?? response;
   const dueDate = raw.dueDate?.slice(0, 10) || "";
   return {
     id: raw._id,
     ticketId: raw.taskId,
     boardId: raw.teamId,
-    title: raw.title,
+    title: raw.title ?? raw.name,
     description: raw.description,
-    projectId: raw.projectId,
+    projectId: raw.project?.projectId ?? raw.projectId,
+    project: raw.project?.projectName ?? (typeof raw.project === "string" ? raw.project : ""),
+    projectCode: raw.project?.projectCode ?? raw.project?.productCode ?? raw.projectCode ?? "",
     priority: raw.priority?.toLowerCase(),
     status: Object.keys(statuses).find((key) => statuses[key] === raw.status) ?? "alignednext",
-    employeeId: raw.employeeId ?? "",
+    employeeId: [
+      raw.employeeId, raw.employeeId?._id, raw.employeeId?.id,
+      raw.employee?.employeeId, raw.employee?._id, raw.employee?.id,
+    ].map(employeeIdOf).find(Boolean) ?? "",
     assignee: personName(raw.employee),
     reporter: personName(raw.reporterDetails),
     reporterId: raw.reporterDetails?._id ?? raw.reporterId ?? "",
@@ -71,4 +78,34 @@ export async function taskRequest(token, suffix = "", { method = "GET", body, si
     throw new Error(detail || result?.message || "Task request failed (" + response.status + ").");
   }
   return result;
+}
+
+export async function getTasksByProject(token, projectId, signal) {
+  const result = await taskRequest(token, "?" + new URLSearchParams({ projectId }), { signal });
+  const payload = result.taskList ?? result.tasks ?? result.data ?? result;
+  const tasks = payload.taskList ?? payload.tasks ?? payload;
+  if (Array.isArray(tasks)) return tasks.map(normalizeTask);
+  if (typeof tasks === "object" && tasks !== null) {
+    const groups = Object.values(tasks);
+    if (groups.every(Array.isArray)) return groups.flat().map(normalizeTask);
+  }
+  throw new Error("Invalid project task list response.");
+}
+
+export async function getProjectTasks(token, projectId, signal) {
+  const groups = await taskRequest(token, "?" + new URLSearchParams({ projects: projectId }), { signal });
+  const lists = Object.values(groups);
+  if (!lists.every(Array.isArray)) throw Error("Invalid project task list response.");
+  return lists.flat().map(normalizeTask);
+}
+
+export async function getTaskActivity(token, taskId, signal) {
+  const query = new URLSearchParams({ activityType: "task", taskId });
+  const response = await fetch(API_BASE_URL + "/v1/activity-history?" + query, {
+    headers: { Authorization: "Bearer " + token, Accept: "application/json" }, signal,
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok) throw Error(result?.message || "Unable to load task activity (" + response.status + ").");
+  if (!Array.isArray(result?.activityHistory)) throw Error("Invalid task activity response.");
+  return result.activityHistory;
 }

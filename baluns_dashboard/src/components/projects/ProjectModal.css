@@ -52,7 +52,16 @@
 .pd-comment { border-top: 1px solid #f0e9ef; padding-top: 10px; }
 .pd-comment-meta { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; }
 .pd-comment-meta span { color: #948b98; }
-.pd-comment p { margin: 7px 0 0; color: var(--grey-900); font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pd-comment .comment-mention-body {
+  margin-top: 3px;
+  color: var(--grey-900);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.pd-comment .comment-mention-body :is(p, ul, ol) {
+  margin-block: 0 4px;
+}
+.pd-comment .comment-mention-body [data-mention-id] { font-size: inherit; }
 .pd-comment-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .pd-comment-actions .btn { height: 24px; padding: 0 5px; gap: 4px; border: 0; border-radius: 5px; font-size: 11px; }
 .pd-comment-actions .btn svg { width: 12px; height: 12px; }
@@ -177,3 +186,13 @@
 
 @media (max-width: 640px) { .modal:has(.pd) { width: calc(100vw - 24px) !important; } .pd-overview-grid { grid-template-columns: 1fr; } .pd-wide { grid-column: auto; } .pd-members { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { .pd-bar span { transition: none; } }
+
+.pd-task-open { width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.pd-task-open:hover { background: var(--surface-hover, var(--grey-100)); }
+.pd-project-task-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 8px 16px; }
+.pd-project-task-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 12px; margin: 14px 0; }
+.pd-project-task-fields dt { color: var(--grey-500); font-size: 12px; }
+.pd-project-task-fields dd { margin: 4px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+.pd-project-task-fields dd:nth-child(2) { text-transform: capitalize; }
+.pd-project-task-description { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 14px; }
+.pd-project-task-details .pd-timeline { margin-top: 12px; }

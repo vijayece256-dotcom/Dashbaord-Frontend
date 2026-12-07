@@ -1,0 +1,130 @@
+.analytics-overview {
+  width: 33.333%;
+  height: 210px;
+  padding: 14px 18px;
+  box-sizing: border-box;
+  overflow: hidden;
+  min-width: 0;
+  flex: 0 0 auto;
+}
+
+.analytics-overview .card-head { margin-bottom: 10px; }
+.analytics-overview .tabs { margin-bottom: 8px; }
+.analytics-tab-label { display: inline-flex; align-items: center; gap: 6px; }
+
+.analytics-tab-summary { min-height: 0; }
+
+.analytics-tab-panel {
+  min-height: 0;
+  padding: 0 4px;
+}
+
+.analytics-summary-heading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 12px;
+}
+
+.analytics-summary-heading h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.analytics-summary-icon {
+  display: inline-flex;
+  width: 32px;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  color: var(--burgundy-700);
+  background: var(--burgundy-100);
+}
+
+.analytics-summary-total {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.analytics-summary-total strong { font-size: 23px; line-height: 1; }
+.analytics-summary-total span { color: var(--grey-500); font-size: 11px; }
+
+.analytics-summary-statuses {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.analytics-summary-statuses > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--surface-muted, #f5f3f7);
+  font-size: 11px;
+}
+
+.analytics-summary-statuses span { color: var(--grey-500); }
+.analytics-summary-statuses strong { font-size: 12px; }
+.analytics-summary-statuses .analytics-summary-overdue { color: var(--burgundy-700); background: #f8eaf1; }
+.analytics-summary-statuses .analytics-summary-overdue span { color: inherit; }
+
+.analytics-team-list {
+  max-height: 100px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.analytics-team-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border, #ece8ef);
+  font-size: 12px;
+}
+
+.analytics-team-list li:last-child { border-bottom: 0; }
+.analytics-team-list li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.analytics-team-list strong { color: var(--burgundy-700); white-space: nowrap; }
+.analytics-team-list small { color: var(--grey-500); font-size: 10px; font-weight: 400; }
+.analytics-team-empty { color: var(--grey-500); font-size: 12px; }
+
+.analytics-overview-state {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--grey-500);
+  font-size: 13px;
+}
+
+.analytics-overview-state p { margin: 0; }
+.analytics-overview-state .analytics-overview-error { color: var(--burgundy-700); }
+
+@media (max-width: 650px) {
+  .analytics-overview { width: 100%; height: auto; min-height: 210px; overflow: visible; }
+  .analytics-summary-statuses { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+:root[data-theme="dark"] .analytics-overview .tab { color: #c8c0d5; }
+:root[data-theme="dark"] .analytics-overview .tab:hover { color: var(--grey-900); }
+:root[data-theme="dark"] .analytics-overview .tab-active { background: #443044; color: #ffd2e4; }
+:root[data-theme="dark"] .analytics-overview .analytics-summary-statuses > div {
+  background: var(--surface-hover);
+  color: var(--grey-900);
+}
+:root[data-theme="dark"] .analytics-overview .analytics-summary-statuses span { color: #d5cfe2; }
+:root[data-theme="dark"] .analytics-overview .analytics-summary-overdue {
+  background: #4a2c40;
+  color: #ffc3cf;
+}
+:root[data-theme="dark"] .analytics-overview .analytics-summary-overdue span { color: inherit; }
+:root[data-theme="dark"] .analytics-team-list strong,
+:root[data-theme="dark"] .analytics-overview-state .analytics-overview-error { color: #f6b7d2; }

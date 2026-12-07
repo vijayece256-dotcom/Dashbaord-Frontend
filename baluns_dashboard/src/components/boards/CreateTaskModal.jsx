@@ -1,5 +1,5 @@
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, Check, ChevronDown } from "lucide-react";
 
 import { useProjects } from "../../context/ProjectsContext.jsx";
@@ -26,10 +26,14 @@ export default function CreateTaskModal({
   onClose,
   boardId,
 }) {
-  const { projects = [] } = useProjects();
+  const { projects = [], refreshProjects, loading: projectsLoading, error: projectsError } = useProjects();
   const { boards = [] } = useBoards();
-  const { employees: accountEmployees } = useEmployees();
+  const { employees: accountEmployees, getActiveEmployees } = useEmployees();
   const serverBoard = boards.some((board) => board.id === boardId && board.isTeamBoard);
+
+  useEffect(() => {
+    if (serverBoard) void refreshProjects();
+  }, [serverBoard, refreshProjects]);
 
   const [form, setForm] = useState({
     title: "",
@@ -45,6 +49,12 @@ export default function CreateTaskModal({
   const [submitting, setSubmitting] = useState(false);
   const [employeeOpen, setEmployeeOpen] = useState(false);
   const [employeeSearch, setEmployeeSearch] = useState("");
+  const [loadedEmployees, setLoadedEmployees] = useState(null);
+  const [employeesLoading, setEmployeesLoading] = useState(false);
+  const [employeesError, setEmployeesError] = useState("");
+  const employeeRequest = useRef(null);
+
+  useEffect(() => () => employeeRequest.current?.abort(), []);
 
   const set = (key) => (event) => {
     setForm((previous) => ({
@@ -118,8 +128,10 @@ export default function CreateTaskModal({
 
   // Generate dummy employees
   const employees = useMemo(() => {
-    return serverBoard ? accountEmployees.filter((employee) => employee.isActive !== false) : generateDummyEmployees(boards);
-  }, [accountEmployees, boards, serverBoard]);
+    return serverBoard
+      ? (loadedEmployees ?? accountEmployees).filter((employee) => employee.isActive !== false)
+      : generateDummyEmployees(boards);
+  }, [loadedEmployees, accountEmployees, boards, serverBoard]);
 
   // Show employees from the selected board/team
   const availableEmployees = useMemo(() => {
@@ -130,6 +142,25 @@ export default function CreateTaskModal({
         String(employee.teamId) === String(boardId)
     );
   }, [employees, boardId]);
+
+  const toggleEmployees = async () => {
+    setEmployeeOpen(!employeeOpen);
+    if (employeeOpen || !serverBoard || availableEmployees.length || employeeRequest.current) return;
+
+    const controller = new AbortController();
+    employeeRequest.current = controller;
+    setEmployeesLoading(true);
+    setEmployeesError("");
+    try {
+      const activeEmployees = await getActiveEmployees(controller.signal);
+      if (!controller.signal.aborted) setLoadedEmployees(activeEmployees);
+    } catch (error) {
+      if (!controller.signal.aborted) setEmployeesError(error.message || "Unable to load employees.");
+    } finally {
+      if (!controller.signal.aborted) setEmployeesLoading(false);
+      if (employeeRequest.current === controller) employeeRequest.current = null;
+    }
+  };
 
   // Search employees by name, role or ID
   const filteredEmployees = useMemo(() => {
@@ -260,7 +291,9 @@ export default function CreateTaskModal({
                 </span>
               )}
 
-            {currentProjects.length === 0 && (
+            {serverBoard && projectsLoading && <span role="status">Loading projects…</span>}
+            {serverBoard && projectsError && <span className="create-task-error" role="alert">{projectsError}</span>}
+            {currentProjects.length === 0 && (!serverBoard || (!projectsLoading && !projectsError)) && (
               <span className="create-task-error">
                 No projects available for this team.
               </span>
@@ -302,9 +335,7 @@ export default function CreateTaskModal({
                 employeeOpen ? "is-open" : ""
               }`}
               aria-expanded={employeeOpen}
-              onClick={() =>
-                setEmployeeOpen((previous) => !previous)
-              }
+              onClick={toggleEmployees}
             >
               {selectedEmployee ? (
                 <div className="ct-selected-employee">
@@ -343,7 +374,11 @@ export default function CreateTaskModal({
                 </div>
 
                 <div className="ct-employee-list">
-                  {filteredEmployees.length === 0 ? (
+                  {employeesLoading ? (
+                    <p className="ct-no-employees" role="status">Loading employees…</p>
+                  ) : employeesError ? (
+                    <p className="ct-no-employees" role="alert">{employeesError}</p>
+                  ) : filteredEmployees.length === 0 ? (
                     <p className="ct-no-employees">
                       No employees found
                     </p>

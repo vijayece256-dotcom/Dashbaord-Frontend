@@ -162,13 +162,24 @@
     font-size: 18px;
   }
   
-  .team-role {
+  .team-role,
+  .team-project-count {
     background: #f7e7ee;
     color: #831d4b;
     padding: 5px 10px;
     border-radius: 20px;
     font-size: 11px;
   }
+
+  .team-project-summary,
+  .team-project-codes {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+
+  .team-project-codes { flex-wrap: wrap; }
   
   .team-status {
     display: inline-flex;

@@ -59,3 +59,16 @@ export function useComments(type, targetId) {
     remove: (id) => change("DELETE", id),
   };
 }
+
+export function useFocusComment(commentId, comments) {
+  const targetRef = useRef(null);
+  const focused = useRef(null);
+  const found = comments?.some((comment) => comment.id === commentId);
+  useEffect(() => {
+    if (!found || !targetRef.current || focused.current === commentId) return;
+    focused.current = commentId;
+    targetRef.current.scrollIntoView({ block: "center" });
+    targetRef.current.focus({ preventScroll: true });
+  }, [commentId, found]);
+  return targetRef;
+}

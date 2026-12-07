@@ -1,0 +1,38 @@
+.dashboard-overview-row {
+  display: flex;
+  align-items: stretch;
+  gap: 14px;
+  width: 66.666%;
+  flex: 0 0 auto;
+}
+
+.dashboard-overview-row > .analytics-overview { width: calc(50% - 7px); }
+
+.dashboard-overview-row > .on-time-rate-card { width: calc(40% - 7px); }
+
+.on-time-rate-card {
+  min-width: 0;
+  height: 210px;
+  box-sizing: border-box;
+  align-self: flex-start;
+}
+
+.on-time-rate-card h2 {
+  margin: 10px 0 6px;
+  color: var(--burgundy-700);
+  font-size: 90px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.on-time-rate-card p {
+  margin: 0;
+  color: var(--grey-500);
+  font-size: 12px;
+}
+
+@media (max-width: 650px) {
+  .dashboard-overview-row { width: 100%; flex-direction: column; }
+  .dashboard-overview-row > .analytics-overview,
+  .dashboard-overview-row > .on-time-rate-card { width: 100%; }
+}

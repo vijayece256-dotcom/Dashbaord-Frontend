@@ -35,6 +35,7 @@
 .rich-editor img { display: block; max-width: 100%; margin: 10px 0; border-radius: 10px; cursor: zoom-in; }
 .rich-editor ul, .rich-editor ol, .detail-comment-text ul, .detail-comment-text ol { padding-left: 22px; }
 .detail-section { margin-top: 30px; }
+.detail-comments-section > h3.modal-label { margin: 0; color: inherit; }
 .detail-comment-editor { min-height: 86px; }
 .detail-comment-actions { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 12px; }
 .detail-hint { font-size: 12px; color: #9c8692; }
@@ -56,6 +57,20 @@
 .detail-row { display: grid; grid-template-columns: 88px minmax(0, 1fr); align-items: center; gap: 8px; min-height: 58px; padding: 10px 16px; border-top: 1px solid #f0e3e8; }
 .detail-row .detail-date-picker { width: 100%; }
 .detail-label { color: #917e88; font-size: 13px; }
+
+.detail-read-only-text {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+
 .detail-person { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .detail-person-name { font-size: 14px; overflow: hidden; text-overflow: ellipsis; }
 .detail-avatar { display: grid; place-items: center; flex-shrink: 0; width: 29px; height: 29px; border-radius: 50%; background: #8b1245; color: #fff; font-size: 11px; font-weight: 650; }
@@ -102,6 +117,26 @@
 .task-modal-scroll::-webkit-scrollbar-thumb:hover { background: #a95778; }
 .detail-layout, .detail-main, .detail-section { overflow: visible; }
 .detail-comments { max-height: none; overflow: visible; }
+@media (width > 800px) {
+  .detail-layout {
+    align-items: stretch;
+  }
+
+  .detail-main,
+  .detail-side,
+  .detail-description,
+  .detail-description > .detail-editor-shell {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .detail-description,
+  .detail-description > .detail-editor-shell,
+  .detail-description > .detail-editor-shell > .rich-editor,
+  .detail-side > .detail-card {
+    flex: 1 0 auto;
+  }
+}
 @media (max-width: 800px) {
   .modal.task-modal { width: calc(100vw - 20px); height: calc(100dvh - 24px); }
   .detail-header { padding: 14px 18px; }
@@ -147,12 +182,6 @@
   color: var(--task-detail-muted);
   font-size: 12px;
   font-weight: 500;
-}
-
-.task-modal .detail-status-dropdown .dropdown-trigger {
-  height: auto;
-  min-height: 42px;
-  padding-block: 7px;
 }
 
 .task-modal .detail-side .dropdown-selected-chip {

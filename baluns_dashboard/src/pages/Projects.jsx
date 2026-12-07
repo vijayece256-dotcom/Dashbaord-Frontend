@@ -1,5 +1,6 @@
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   Layers,
   CalendarClock,
@@ -52,12 +53,17 @@ export default function Projects() {
     teams = [],
     loading,
     error,
+    canCreateProject,
     addProject,
     updateProject,
     deleteProject,
     getProject,
+    getProjects,
     getProjectActivity,
+    refreshProjects,
   } = useProjects();
+  const { key: navigationKey, state } = useLocation();
+  const navigate = useNavigate();
 
   const { boards = [] } = useBoards();
   const { employees = [] } = useEmployees();
@@ -69,6 +75,39 @@ export default function Projects() {
     client: ALL,
     owner: ALL,
   });
+  const [filteredProjects, setFilteredProjects] = useState(null);
+  const [filterVersion, setFilterVersion] = useState(0);
+  const q = query.trim();
+  const hasFilters = Boolean(q || Object.values(filters).some((value) => value !== ALL));
+  const requestKey = hasFilters ? JSON.stringify([navigationKey, q, filters, filterVersion]) : null;
+  const currentResults = filteredProjects?.key === requestKey ? filteredProjects : null;
+  const filtering = hasFilters && !currentResults;
+
+  useEffect(() => {
+    if (!requestKey) {
+      setFilteredProjects(null);
+      void refreshProjects();
+      return;
+    }
+    const controller = new AbortController();
+    const params = { q };
+    for (const [key, value] of Object.entries(filters)) {
+      if (value !== ALL) params[key] = value;
+    }
+    const timer = window.setTimeout(() => {
+      getProjects(params, controller.signal)
+        .then((items) => {
+          if (!controller.signal.aborted) setFilteredProjects({ key: requestKey, items });
+        })
+        .catch((err) => {
+          if (!controller.signal.aborted) setFilteredProjects({ key: requestKey, error: err.message || "Unable to load projects." });
+        });
+    }, q ? 250 : 0);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [requestKey, navigationKey, q, filters, getProjects, refreshProjects]);
 
   const [page, setPage] = useState(1);
 
@@ -96,27 +135,7 @@ export default function Projects() {
   const count = (status) =>
     projects.filter((p) => p?.status === status).length;
 
-  const q = query.trim().toLowerCase();
-
-  const rows = useMemo(
-    () =>
-      projects.filter((p) => {
-        if (!p) return false;
-
-        const matchesSearch =
-          !q ||
-          String(p.projectID ?? p.id ?? "").toLowerCase().includes(q) ||
-          String(p.name ?? "").toLowerCase().includes(q);
-
-        if (!matchesSearch) return false;
-
-        return Object.entries(filters).every(
-          ([key, value]) =>
-            value === ALL || p[key] === value
-        );
-      }),
-    [projects, q, filters]
-  );
+  const rows = hasFilters ? currentResults?.items ?? [] : projects;
 
   const pages = Math.max(
     1,
@@ -160,7 +179,7 @@ export default function Projects() {
   };
 
   const openEdit = async (project) => {
-    if (!project) return;
+    if (!isAdmin || !project) return;
     const requestId = ++detailRequestId.current;
     setActionError("");
     try {
@@ -174,7 +193,27 @@ export default function Projects() {
     }
   };
 
+  const editProjectId = state?.editProjectId;
+  useEffect(() => {
+    if (!isAdmin || !editProjectId) return;
+    const requestId = ++detailRequestId.current;
+    let cancelled = false;
+    setActionError("");
+    getProject(editProjectId).then((project) => {
+      if (!cancelled && detailRequestId.current === requestId) {
+        setSelectedProject(null);
+        setEditingProject(project);
+      }
+    }).catch((error) => {
+      if (!cancelled && detailRequestId.current === requestId) setActionError(error.message);
+    }).finally(() => {
+      if (!cancelled && detailRequestId.current === requestId) navigate("/projects", { replace: true });
+    });
+    return () => { cancelled = true; };
+  }, [editProjectId, getProject, isAdmin, navigate]);
+
   const saveProject = async (data) => {
+    if (!isAdmin) return;
     setActionError("");
     if (editingProject === "new") {
       await addProject(data);
@@ -182,9 +221,11 @@ export default function Projects() {
       await updateProject(editingProject.id, data);
     }
     setEditingProject(null);
+    setFilterVersion((value) => value + 1);
   };
 
   const removeProject = async () => {
+    if (!isAdmin) return;
     if (
       editingProject &&
       editingProject !== "new" &&
@@ -192,6 +233,7 @@ export default function Projects() {
     ) {
       try {
         await deleteProject(editingProject.id);
+        setFilterVersion((value) => value + 1);
         setEditingProject(null);
       } catch (err) {
         setActionError(err.message || "Unable to delete project.");
@@ -291,7 +333,7 @@ export default function Projects() {
     },
   ];
 
-  if (loading) return <PageSkeleton variant="projects" />;
+  if (loading && !projects.length && !hasFilters) return <PageSkeleton variant="projects" />;
 
   return (
     <div className="projects-page">
@@ -299,14 +341,14 @@ export default function Projects() {
         title="Projects"
         subtitle="Manage upcoming and active projects across all teams."
       >
-        <Button icon={Plus} onClick={openCreate}>
+        {canCreateProject && <Button icon={Plus} onClick={openCreate}>
           Create project
-        </Button>
+        </Button>}
       </PageHeader>
 
-      {(error || actionError) && (
+      {((hasFilters ? currentResults?.error : error) || actionError) && (
         <p className="settings-notice" role="alert">
-          {actionError || error}
+          {actionError || (hasFilters ? currentResults?.error : error)}
         </p>
       )}
 
@@ -374,7 +416,8 @@ export default function Projects() {
             label="Team"
             value={filters.team}
             onChange={setFilter("team")}
-            options={toOptions(unique(projects, "team"))}
+            options={toOptions([...new Set(projects.flatMap((project) => project.teamNames?.length
+              ? project.teamNames : [project.team]).filter(Boolean))].sort())}
           />
 
           <Dropdown
@@ -400,10 +443,10 @@ export default function Projects() {
     rows={visible}
     onRowClick={openDetails}
     emptyText={
-      loading
+      filtering || (!hasFilters && loading)
         ? "Loading projects..."
-        : projects.length === 0
-        ? "No projects yet. Click Create project to add one."
+        : !hasFilters && projects.length === 0
+        ? canCreateProject ? "No projects yet. Click Create project to add one." : "No projects yet."
         : "No projects match your search or filters."
     }
   />
@@ -421,13 +464,18 @@ export default function Projects() {
       {selectedProject && (
         <ProjectModal
         key={selectedProject.id}
-        project={projects.find((p) => p.id === selectedProject.id)}
+        project={projects.find((p) => p.id === selectedProject.id) ?? selectedProject}
         employees={employees}
         tasks={allTasks}
-        onUpdateProject={updateProject}
+        onUpdateProject={async (projectId, changes) => {
+          const updated = await updateProject(projectId, changes);
+          setFilterVersion((value) => value + 1);
+          return updated;
+        }}
         onLoadActivity={getProjectActivity}
         onDelete={isAdmin ? async (projectId) => {
           await deleteProject(projectId);
+          setFilterVersion((value) => value + 1);
           detailRequestId.current += 1;
           setSelectedProject(null);
         } : undefined}
@@ -441,7 +489,7 @@ export default function Projects() {
       />
       )}
 
-      {editingProject && (
+      {isAdmin && editingProject && (
         <ProjectFormModal
           key={
             editingProject === "new"

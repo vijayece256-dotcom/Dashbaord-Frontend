@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { API_BASE_URL } from "../../config/env.js";
 import { useAuth } from "../../context/AuthContext.jsx";
+import { featureDisplayName } from "../../utils/featureNames.js";
 import Dropdown from "../common/Dropdown.jsx";
 
 import "./EmployeeFormModal.css";
@@ -61,24 +62,8 @@ const getFeatureCode = (item) => {
   return String(item ?? "");
 };
 
-const getFeatureName = (feature) => {
-  const name = feature?.featureName ?? feature?.name ?? "Unnamed feature";
-  const normalizedName = String(name).trim().toLowerCase();
-  const normalizedCode = getFeatureCode(feature)
-    .trim()
-    .toLowerCase()
-    .replace(/[\s_-]/g, "");
-
-  if (
-    normalizedName === "team" ||
-    normalizedCode === "team" ||
-    normalizedCode === "employeedetails"
-  ) {
-    return "Employee Details";
-  }
-
-  return name;
-};
+const getFeatureName = (feature) =>
+  featureDisplayName(feature?.featureName ?? feature?.name, getFeatureCode(feature)) || "Unnamed feature";
 
 const getFeatureIcon = (feature) => {
   const normalizedName = getFeatureName(feature)
@@ -186,7 +171,7 @@ const getInitialPermissions = (employee, features) => {
   const existingPermissions = employee?.permissions || {};
 
   const existingFeatures = Array.isArray(employee?.featureAccess)
-    ? employee.featureAccess.map(getFeatureCode)
+    ? employee.featureAccess.map((feature) => getFeatureCode(feature).toLowerCase())
     : [];
 
   return Object.fromEntries(
@@ -202,7 +187,7 @@ const getInitialPermissions = (employee, features) => {
       } else if (typeof existing?.view === "boolean") {
         enabled = existing.view;
       } else {
-        enabled = existingFeatures.includes(code);
+        enabled = existingFeatures.includes(code.toLowerCase());
       }
 
       return [code, enabled];
@@ -226,20 +211,36 @@ const samePermissions = (a, b, features) =>
 
 export default function EmployeeFormModal({
   employee,
+  managerEdit = false,
   accounts = [],
   accountsLoading = false,
   accountsError = "",
-  features = [],
+  features: suppliedFeatures = [],
   featuresLoading = false,
   featuresError = "",
   boards = [],
+  teamBoards = [],
   projects = [],
   onSave,
   onClose,
 }) {
   const { isAdmin,token } = useAuth();
+  const canSave = isAdmin || (managerEdit && Boolean(employee));
 
   const [step, setStep] = useState(1);
+  const [managerFeatures, setManagerFeatures] = useState(null);
+  const [managerTeams, setManagerTeams] = useState([]);
+  const features = useMemo(() => {
+    const catalog = managerFeatures ?? suppliedFeatures;
+    if (!managerEdit) return catalog;
+    const byCode = new Map(catalog.map((feature) => [getFeatureCode(feature).toLowerCase(), feature]));
+    for (const code of getOriginalFeatureCodes(employee)) {
+      if (!byCode.has(code.toLowerCase())) {
+        byCode.set(code.toLowerCase(), { featureCode: code, featureName: employee?.featureNames?.[code] || code });
+      }
+    }
+    return [...byCode.values()];
+  }, [employee, managerEdit, managerFeatures, suppliedFeatures]);
 
   const [designations, setDesignations] = useState([]);
   const [teamManagers, setTeamManagers] = useState([]);
@@ -268,6 +269,8 @@ export default function EmployeeFormModal({
     getInitialPermissions(employee, features)
   );
 
+  const [editedTeamBoardIds, setEditedTeamBoardIds] = useState(null);
+  const selectedTeamBoardIds = editedTeamBoardIds ?? employee?.teamBoardIds ?? (form.teamId ? [form.teamId] : []);
   const [boardAccess, setBoardAccess] = useState(() =>
     (employee?.boardAccess || []).map(getRefId).filter(Boolean)
   );
@@ -295,9 +298,9 @@ export default function EmployeeFormModal({
   // ---------------------------------------
 
   useEffect(() => {
-    if (!isAdmin) {
+    if (!canSave) {
       setLoading(false);
-      setFetchError("Administrator access is required.");
+      setFetchError("");
       return;
     }
 
@@ -311,7 +314,7 @@ export default function EmployeeFormModal({
         // const token = localStorage.getItem("token");
 
         const response = await fetch(
-          `${API_BASE_URL}/v1/team/designation`,
+          API_BASE_URL + (managerEdit ? "/v1/employee/edit-options" : "/v1/team/designation"),
           {
             headers: {
               Accept: "application/json",
@@ -338,6 +341,10 @@ export default function EmployeeFormModal({
         }
 
         if (!controller.signal.aborted) {
+          if (managerEdit) {
+            setManagerFeatures(Array.isArray(result.features) ? result.features : []);
+            setManagerTeams(Array.isArray(result.teams) ? result.teams : []);
+          }
           setDesignations(
             data.filter((designation) => {
               const active = designation.isActive !== false;
@@ -361,14 +368,14 @@ export default function EmployeeFormModal({
     fetchDesignations();
 
     return () => controller.abort();
-  }, [isAdmin]);
+  }, [canSave, managerEdit, token]);
 
   // Reporting managers are scoped by the selected team in the API.
   useEffect(() => {
     setTeamManagers([]);
     setManagersError("");
 
-    if (!form.teamId || !token) {
+    if (!isAdmin || !form.teamId || !token) {
       setManagersLoading(false);
       return undefined;
     }
@@ -425,7 +432,7 @@ export default function EmployeeFormModal({
     return () => controller.abort();
   // Changing teams invalidates the current manager selection and list.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form.teamId, token]);
+  }, [form.teamId, token, isAdmin]);
 
   // ---------------------------------------
   // FORM HANDLERS
@@ -482,6 +489,7 @@ export default function EmployeeFormModal({
   // ---------------------------------------
 
   const teams = useMemo(() => {
+    if (managerEdit) return managerTeams;
     const teamMap = new Map();
 
     designations.forEach((designation) => {
@@ -503,7 +511,7 @@ export default function EmployeeFormModal({
     });
 
     return Array.from(teamMap.values());
-  }, [designations]);
+  }, [designations, managerEdit, managerTeams]);
 
   const availableDesignations = useMemo(
     () =>
@@ -517,16 +525,14 @@ export default function EmployeeFormModal({
   const availableProjects = useMemo(
     () =>
       projects.filter((project) => {
-        const projectTeamId =
-          getRefId(project.teamId) ||
-          getRefId(project.team);
-
-        return (
-          !projectTeamId ||
-          projectTeamId === String(form.teamId)
-        );
+        const projectTeamIds = project.teamIds?.length
+          ? project.teamIds
+          : [getRefId(project.teamId) || getRefId(project.team)].filter(Boolean);
+        return projectTeamIds.length
+          ? projectTeamIds.includes(String(form.teamId))
+          : !managerEdit;
       }),
-    [projects, form.teamId]
+    [projects, form.teamId, managerEdit]
   );
 
   const availableManagers = useMemo(
@@ -592,6 +598,9 @@ export default function EmployeeFormModal({
       return "Last name is required.";
     }
 
+    if (managerEdit && form.teamId === getInitialForm(employee).teamId
+      && form.designationId === getInitialForm(employee).designationId) return "";
+
     if (!form.email.trim()) {
       return "Email address is required.";
     }
@@ -641,7 +650,7 @@ export default function EmployeeFormModal({
   const submit = async (ev) => {
     ev.preventDefault();
 
-    if (busy || !isAdmin) return;
+    if (busy || !canSave) return;
 
     if (step !== 3) {
       next();
@@ -713,7 +722,7 @@ export default function EmployeeFormModal({
 
     if (!featurePermissionsChanged) {
       // Preserve existing backend codes when unchanged.
-      featureAccess = originalFeatureCodes;
+      featureAccess = managerEdit ? undefined : originalFeatureCodes;
     } else {
       // Send featureCode, NEVER featureName.
       featureAccess = features
@@ -729,11 +738,12 @@ export default function EmployeeFormModal({
     // BOARD ACCESS
     // ---------------------------------------
 
-    const validBoardAccess = boardAccess.filter((id) =>
-      boards.some(
-        (board) => String(getId(board)) === String(id)
-      )
-    );
+    const originalBoardIds = new Set((employee?.boardAccess ?? []).map(String));
+    const availableBoardIds = boards.map((board) => String(getId(board)));
+    const boardChanges = {
+      enable: availableBoardIds.filter((id) => boardAccess.includes(id) && !originalBoardIds.has(id)),
+      disable: availableBoardIds.filter((id) => !boardAccess.includes(id) && originalBoardIds.has(id)),
+    };
 
     // ---------------------------------------
     // FINAL API PAYLOAD
@@ -794,10 +804,11 @@ export default function EmployeeFormModal({
       // Actual API feature codes.
       featureAccess,
 
-      boardAccess: validBoardAccess,
+      teamBoardIds: form.isReportingManager ? editedTeamBoardIds ?? undefined : undefined,
+      boardChanges: !form.isReportingManager && (boardChanges.enable.length || boardChanges.disable.length)
+        ? boardChanges : undefined,
     };
 
-    console.log("Employee payload:", payload);
 
     setBusy(true);
     setError("");
@@ -978,7 +989,7 @@ export default function EmployeeFormModal({
                         set("empId", ev.target.value)
                       }
                       placeholder="BAL001"
-                      disabled={busy}
+                      disabled={busy || managerEdit}
                     />
                   </label>
 
@@ -1016,7 +1027,7 @@ export default function EmployeeFormModal({
                       className="employee-form-dropdown"
                       value={form.status}
                       onChange={(value) => set("status", value)}
-                      disabled={busy}
+                      disabled={busy || managerEdit}
                       options={[
                         { id: "active", title: "Active" },
                         { id: "inactive", title: "Inactive" },
@@ -1043,6 +1054,7 @@ export default function EmployeeFormModal({
                       compact
                       className="employee-form-dropdown"
                       value={form.teamId}
+                      selectedOption={managerEdit ? { title: employee?.team || "Unassigned" } : undefined}
                       disabled={loading || !!fetchError || busy}
                       onChange={(teamId) => {
 
@@ -1066,6 +1078,7 @@ export default function EmployeeFormModal({
                             ? prev.designationId
                             : "",
                           projectId: "",
+                          reportingManagerId: "",
                         }));
 
                         setError("");
@@ -1092,6 +1105,7 @@ export default function EmployeeFormModal({
                       compact
                       className="employee-form-dropdown"
                       value={form.designationId}
+                      selectedOption={managerEdit ? { title: employee?.role || "Unassigned" } : undefined}
                       disabled={
                         !form.teamId ||
                         loading ||
@@ -1125,7 +1139,8 @@ export default function EmployeeFormModal({
                       compact
                       className="employee-form-dropdown"
                       value={form.reportingManagerId}
-                      disabled={busy || !form.teamId || managersLoading || !!managersError}
+                      selectedOption={managerEdit ? { title: employee?.manager || "Unassigned" } : undefined}
+                      disabled={managerEdit || busy || !form.teamId || managersLoading || !!managersError}
                       onChange={(value) => set("reportingManagerId", value)}
                       options={[
                         {
@@ -1153,7 +1168,7 @@ export default function EmployeeFormModal({
 
                   <div className="employee-form-field">
                     <span className="employee-form-field-label">
-                      Current project
+                      {managerEdit ? "Assign to project" : "Current project"}
                     </span>
 
                     <Dropdown
@@ -1163,7 +1178,7 @@ export default function EmployeeFormModal({
                       disabled={busy}
                       onChange={(value) => set("projectId", value)}
                       options={[
-                        { id: "", title: "No project" },
+                        { id: "", title: managerEdit ? "Keep current assignments" : "No project" },
                         ...availableProjects.map((project) => ({
                           id: getId(project),
                           title: project.name,
@@ -1177,7 +1192,7 @@ export default function EmployeeFormModal({
                   <input
                     type="checkbox"
                     checked={!!form.isReportingManager}
-                    disabled={busy}
+                    disabled={busy || managerEdit}
                     onChange={(ev) =>
                       set("isReportingManager", ev.target.checked)
                     }
@@ -1213,6 +1228,15 @@ export default function EmployeeFormModal({
                   {featuresError}
                 </p>
               )}
+
+              {getOriginalFeatureCodes(employee).filter((code) => !features.some((feature) => getFeatureCode(feature) === code)).map((code) => (
+                <div className="employee-toggle-card enabled" key={code}>
+                  <div className="employee-toggle-info">
+                    <strong>{featureDisplayName(employee?.featureNames?.[code], code) || code}</strong>
+                    <span>{code}</span>
+                  </div>
+                </div>
+              ))}
 
               {!featuresLoading &&
                 !featuresError &&
@@ -1304,12 +1328,51 @@ export default function EmployeeFormModal({
 
           {/* STEP 3: BOARD ACCESS */}
 
-          {step === 3 && (
+          {step === 3 && form.isReportingManager && (
+            <section className="employee-section">
+              <h3>Team board access</h3>
+              <p className="employee-section-description">
+                Choose the team boards this reporting manager can open.
+              </p>
+              {teamBoards.length ? (
+                <div className="employee-toggle-list">
+                  {teamBoards.map((board) => {
+                    const id = String(getId(board));
+                    const enabled = selectedTeamBoardIds.includes(id);
+                    return (
+                      <div className={`employee-toggle-card ${enabled ? "enabled" : ""}`} key={id}>
+                        <div className="employee-board-icon"><Kanban size={21} /></div>
+                        <div className="employee-toggle-info">
+                          <strong>{board.name}</strong>
+                          <span>{enabled ? "Access enabled" : "Access restricted"}</span>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={enabled}
+                          aria-label={`${board.name} access`}
+                          disabled={busy || !isAdmin}
+                          className={`employee-switch ${enabled ? "on" : ""}`}
+                          onClick={() => setEditedTeamBoardIds((current) => {
+                            const ids = current ?? selectedTeamBoardIds;
+                            return ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id];
+                          })}
+                        >
+                          <span />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : <p>No team boards available.</p>}
+            </section>
+          )}
+          {step === 3 && !form.isReportingManager && (
             <section className="employee-section">
               <h3>Board access</h3>
 
               <p className="employee-section-description">
-                Choose which task boards this employee is allowed to access.
+                Turning a project board on or off changes the employee’s project membership.
               </p>
 
               <div className="employee-board-toolbar">
@@ -1342,6 +1405,12 @@ export default function EmployeeFormModal({
               </div>
 
               <div className="employee-toggle-list">
+                {(employee?.projectBoards ?? []).filter((board) => !boards.some((option) => getId(option) === getId(board))).map((board) => (
+                  <div className="employee-toggle-card enabled" key={getId(board)}>
+                    <div className="employee-board-icon"><Kanban size={21} /></div>
+                    <div className="employee-toggle-info"><strong>{board.name}</strong><span>Access enabled</span></div>
+                  </div>
+                ))}
                 {boards.map((board) => {
                   const id = String(getId(board));
                   const enabled = boardAccess.includes(id);
@@ -1391,8 +1460,7 @@ export default function EmployeeFormModal({
                     <strong>No task boards available</strong>
 
                     <p>
-                      Create a board from the sidebar first.
-                      Created boards will automatically appear here.
+                      Project boards you can manage appear here.
                     </p>
                   </div>
                 )}
@@ -1455,7 +1523,7 @@ export default function EmployeeFormModal({
               className="team-btn primary"
               disabled={
                 busy ||
-                !isAdmin ||
+                !canSave ||
                 loading ||
                 !!fetchError ||
                 (step === 2 && featuresLoading)

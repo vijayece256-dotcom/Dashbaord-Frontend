@@ -3,6 +3,7 @@ import { COLUMNS } from "../data/columns.js";
 // A task belongs to a project by id (new tasks) or by name (older tasks).
 export const belongsTo = (item, project) => {
   const ref = item.projectId ?? item.project_id ?? item.project;
+  if (item.projectCode && project.projectID && String(item.projectCode) === String(project.projectID)) return true;
   return ref === project.id || ref === project.name || ref?.id === project.id;
 };
 
