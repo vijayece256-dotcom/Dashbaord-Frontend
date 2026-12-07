@@ -15,11 +15,7 @@ import DatePicker from "../common/DatePicker.jsx";
 
 import "./CreateTaskModal.css";
 
-const PRIORITY_OPTIONS = [
-  { id: "low", title: "Low", color: "#22a06b" },
-  { id: "medium", title: "Medium", color: "#e6a23c" },
-  { id: "high", title: "High", color: "#e5484d" },
-];
+import { TASK_PRIORITIES } from "../../utils/taskApi.js";
 
 export default function CreateTaskModal({
   onCreate,
@@ -309,7 +305,7 @@ export default function CreateTaskModal({
 
               <Dropdown
                 value={form.priority}
-                options={PRIORITY_OPTIONS}
+                options={TASK_PRIORITIES}
                 onChange={setDropdown("priority")}
               />
             </div>

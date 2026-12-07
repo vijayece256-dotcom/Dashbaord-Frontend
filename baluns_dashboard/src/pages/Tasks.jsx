@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Search, List, LayoutGrid, X } from "lucide-react";
-import { generateDummyEmployees } from "../data/dummyEmployees.js";
+import { useEmployees } from "../context/EmployeesContext.jsx";
+import { getFilteredTasks, taskFilterQuery, TASK_COLUMNS, TASK_PRIORITIES } from "../utils/taskApi.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useProjects } from "../context/ProjectsContext.jsx";
 import { useBoards } from "../context/BoardsContext.jsx";
@@ -18,33 +19,7 @@ import "./Tasks.css";
 // TASK STATUSES
 // -----------------------------------------
 
-const STATUSES = [
-  {
-    id: "aligned",
-    title: "Aligned Next",
-    color: "#8a8a93",
-  },
-  {
-    id: "progress",
-    title: "In Progress",
-    color: "var(--burgundy-300)",
-  },
-  {
-    id: "testing",
-    title: "Testing",
-    color: "var(--burgundy-600, #a3345a)",
-  },
-  {
-    id: "onhold",
-    title: "On Hold",
-    color: "var(--burgundy-600, #a3345a)",
-  },
-  {
-    id: "completed",
-    title: "Completed",
-    color: "var(--burgundy-900)",
-  },
-];
+const STATUSES = TASK_COLUMNS;
 
 const STATUS_TITLE = Object.fromEntries(
   STATUSES.map((status) => [status.id, status.title])
@@ -67,75 +42,12 @@ const STATUS_OPTIONS = withAll(
   STATUSES
 );
 
-const PRIORITY_OPTIONS = withAll(
-  "All priorities",
-  ["Low", "Medium", "High", "Critical"].map(
-    (priority) => ({
-      id: priority,
-      title: priority,
-      color: "var(--burgundy-700)",
-    })
-  )
-);
+const PRIORITY_OPTIONS = withAll("All priorities", TASK_PRIORITIES);
 
-// -----------------------------------------
-// HELPERS
-// -----------------------------------------
-
-const normStatus = (task) => {
-  const raw = String(
-    task.status ??
-      task.columnId ??
-      task.column ??
-      ""
-  )
-    .toLowerCase()
-    .replace(/[^a-z]/g, "");
-
-  if (raw === "onhold") return "onhold";
-
-  if (raw.includes("test")) {
-    return "testing";
-  }
-
-  if (raw.includes("progress")) {
-    return "progress";
-  }
-
-  if (
-    raw.includes("complet") ||
-    raw.includes("done")
-  ) {
-    return "completed";
-  }
-
-  return "aligned";
-};
-
-const nameOf = (person) => {
-  if (typeof person === "string") {
-    return person;
-  }
-
-  return person?.name || "";
-};
-
-const assigneesOf = (task) => {
-  const additional =
-    task.additionalAssignees ??
-    task.assignees ??
-    [];
-
-  const additionalList = Array.isArray(additional)
-    ? additional
-    : [additional];
-
-  return [
-    task.assignee,
-    ...additionalList,
-  ]
-    .map(nameOf)
-    .filter(Boolean);
+const toFilterOptions = (label, entries) => {
+  const byId = new Map(entries.filter(([id, name]) => id && name));
+  return withAll(label, [...byId].map(([id, title]) => ({ id, title }))
+    .sort((a, b) => a.title.localeCompare(b.title)));
 };
 
 const EMPTY = {
@@ -155,8 +67,25 @@ const EMPTY = {
 
 export default function Tasks() {
   const { boards, serverTasks, tasksLoading, tasksError, allTasks, setAllTasks, reloadTasks, getTask, moveTask } = useBoards();
-  const { user, isAdmin } = useAuth();
-  const { projects: accountProjects } = useProjects();
+  const { user, token, isAdmin } = useAuth();
+  const { projects: accountProjects, teams, refreshProjects } = useProjects();
+  const { employees: accountEmployees, getActiveEmployees } = useEmployees();
+  const [managerEmployees, setManagerEmployees] = useState(null);
+
+  useEffect(() => {
+    if (token && !isAdmin) void refreshProjects();
+  }, [token, isAdmin, refreshProjects]);
+
+  useEffect(() => {
+    if (!token || isAdmin || !user?.isReportingManager) return;
+    const controller = new AbortController();
+    getActiveEmployees(controller.signal).then((employees) => {
+      if (!controller.signal.aborted) setManagerEmployees({ token, employees });
+    }).catch(() => {
+      if (!controller.signal.aborted) setManagerEmployees(null);
+    });
+    return () => controller.abort();
+  }, [token, isAdmin, user?.isReportingManager, getActiveEmployees]);
 
   const [moveError, setMoveError] = useState("");
   const [selectedTask, setSelectedTask] = useState(null);
@@ -207,207 +136,64 @@ export default function Tasks() {
   };
 
   // -----------------------------------------
-  // COLLECT ALL TASKS
-  // -----------------------------------------
+  // Task filters are applied by GET /v1/task to the same scope as the task list.
+  const filters = taskFilterQuery(f);
+  const filterQuery = filters ? taskFilterQuery(f, isAdmin ? null : allTasks) : "";
+  const [filtered, setFiltered] = useState(null);
+  const [filterRetry, setFilterRetry] = useState(0);
 
-  const all = useMemo(() => {
-    const boardIds = new Set(boards.map((board) => board.id));
-    const extraBoards = serverTasks.filter((task) => !boardIds.has(task.boardId))
-      .map((task) => ({ name: task.teamName, tasks: [task] }));
-    const projectNames = new Map(accountProjects.map((project) => [project.id, project.name]));
-    return [...boards, ...extraBoards].flatMap((board) => {
-      return (board.tasks || []).map((task) => ({
-        ...task,
+  useEffect(() => {
+    if (!token || !filterQuery) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      getFilteredTasks(token, filterQuery, controller.signal)
+        .then((items) => {
+          if (!controller.signal.aborted) setFiltered({ token, filterQuery, filterRetry, items });
+        })
+        .catch((error) => {
+          if (!controller.signal.aborted) setFiltered({ token, filterQuery, filterRetry, error: error.message });
+        });
+    }, 200);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [token, filterQuery, filterRetry, serverTasks]);
 
-        department: board.name,
-        boardId: task.boardId ?? board.id,
+  const result = filtered && filtered.token === token && filtered.filterQuery === filterQuery &&
+    filtered.filterRetry === filterRetry ? filtered : null;
+  const filterLoading = Boolean(filterQuery && token && !result);
+  const filteredError = filterQuery ? result?.error : "";
+  const all = serverTasks;
+  const currentTasks = filterQuery ? result?.items ?? [] : all;
 
-        project: projectNames.get(task.projectId) || task.project || "",
-
-        statusId: normStatus(task),
-
-        people: assigneesOf(task),
-
-        start: task.startDate || "",
-
-        end:
-          task.endDate ||
-          task.dueDate ||
-          "",
-      }));
-    });
-  }, [accountProjects, boards, serverTasks]);
-
-  // -----------------------------------------
-  // FILTER OPTIONS
-  // -----------------------------------------
-
-  
-const employees = useMemo(() => {
-  // Generate all 100 employees from existing boards.
-  const dummyEmployees = generateDummyEmployees(boards);
-
-  // Include employees already assigned to tasks.
-  const assignedEmployees = all.flatMap(
-    (task) => task.people
-  );
-
-  // Merge both sources and remove duplicate names.
-  return [
-    ...new Set([
-      ...dummyEmployees.map((employee) => employee.name),
-      ...assignedEmployees,
-    ]),
-  ].sort((a, b) => a.localeCompare(b));
-}, [boards, all]);
-
-
-  const departments = useMemo(() => {
-    return [
-      ...new Set(
-        boards
-          .map((board) => board.name)
-          .filter(Boolean)
-      ),
-    ].sort();
-  }, [boards]);
-
-  const projects = useMemo(() => {
-    return [
-      ...new Set(
-        all
-          .map((task) => task.project)
-          .filter(Boolean)
-      ),
-    ].sort();
-  }, [all]);
-
-  const toOptions = (label, names) => {
-    return withAll(
-      label,
-      names.map((name) => ({
-        id: name,
-        title: name,
-        color: "var(--burgundy-700)",
-      }))
-    );
-  };
-
-  const employeeOptions = withAll(
-    "All employees",
-    employees.map((name) => ({
-      id: name,
-      title: name,
-      avatar: name
-        .split(/\s+/)
-        .filter(Boolean)
-        .slice(0, 2)
-        .map((part) => part[0])
-        .join("")
-        .toUpperCase(),
-    }))
-  );
-
-  const departmentOptions = toOptions(
-    "All departments",
-    departments
-  );
-
-  const projectOptions = toOptions(
-    "All projects",
-    projects
-  );
-
-  // -----------------------------------------
-  // FILTER TASKS
-  // -----------------------------------------
-
-  const tasks = useMemo(() => {
-    const search = f.search
-      .trim()
-      .toLowerCase();
-
-    return all.filter((task) => {
-      // Search
-      if (search) {
-        const searchableText = `
-          ${task.id ?? ""}
-          ${task.title ?? ""}
-          ${task.project ?? ""}
-          ${task.department ?? ""}
-        `.toLowerCase();
-
-        if (!searchableText.includes(search)) {
-          return false;
-        }
-      }
-
-      // Employee
-      if (
-        f.employee &&
-        !task.people.includes(f.employee)
-      ) {
-        return false;
-      }
-
-      // Department
-      if (
-        f.department &&
-        task.department !== f.department
-      ) {
-        return false;
-      }
-
-      // Project
-      if (
-        f.project &&
-        task.project !== f.project
-      ) {
-        return false;
-      }
-
-      // Status
-      if (
-        f.status &&
-        task.statusId !== f.status
-      ) {
-        return false;
-      }
-
-      // Priority
-      if (
-        f.priority &&
-        String(task.priority ?? "").toLowerCase() !==
-          String(f.priority).toLowerCase()
-      ) {
-        return false;
-      }
-
-      // Due date from
-      if (
-        f.from &&
-        (!task.end ||
-          String(task.end).slice(0, 10) < f.from)
-      ) {
-        return false;
-      }
-
-      // Due date to
-      if (
-        f.to &&
-        (!task.end ||
-          String(task.end).slice(0, 10) > f.to)
-      ) {
-        return false;
-      }
-
-      return true;
-    });
-  }, [all, f]);
-
-  const isFiltered = Object.keys(EMPTY).some(
-    (key) => f[key] !== EMPTY[key]
-  );
+  const employeeOptions = toFilterOptions("All employees", [
+    ...all.map((task) => [task.employeeId, task.assignee]),
+    ...(isAdmin ? accountEmployees : managerEmployees?.token === token && user?.isReportingManager
+      ? managerEmployees.employees : []).map((employee) => [employee.id, employee.name]),
+  ]);
+  const departmentOptions = toFilterOptions("All departments", [
+    ...all.map((task) => [task.boardId, task.teamName]),
+    ...boards.filter((board) => board.isTeamBoard).map((board) => [board.id, board.name]),
+    ...teams.filter((team) => team.isActive !== false).map((team) => [team._id ?? team.id, team.teamName ?? team.name]),
+  ]);
+  const projectOptions = toFilterOptions("All projects", [
+    ...all.map((task) => [task.projectId || task.projectCode, task.project || task.projectCode]),
+    ...accountProjects.map((project) => [project.id, project.name]),
+  ]);
+  const projectsById = new Map(accountProjects.map((project) => [project.id, project.name]));
+  const projectsByCode = new Map(accountProjects.map((project) => [project.projectID, project.name]));
+  const departmentNames = new Map(departmentOptions.map((option) => [option.id, option.title]));
+  const tasks = currentTasks.map((task) => ({
+    ...task,
+    department: departmentNames.get(task.boardId) || task.teamName || "",
+    project: projectsById.get(task.projectId) || projectsByCode.get(task.projectCode) || task.project || task.projectCode || "",
+    statusId: task.status,
+    people: task.assignee ? [task.assignee] : [],
+    start: task.startDate || "",
+    end: task.endDate || task.dueDate || "",
+  }));
+  const isFiltered = Object.keys(EMPTY).some((key) => f[key] !== EMPTY[key]);
 
   const clearFilters = () => {
     setF({ ...EMPTY });
@@ -478,7 +264,8 @@ const employees = useMemo(() => {
       {detailStatus.loading && <p role="status">Loading task details…</p>} */}
       {detailStatus.error && <p role="alert">{detailStatus.error}</p>}
       {moveError && <p role="alert">{moveError}</p>}
-      {tasksError && <p role="alert">{tasksError} <button type="button" onClick={reloadTasks}>Retry</button></p>}
+      {filteredError && <p role="alert">{filteredError} <button type="button" onClick={() => setFilterRetry((value) => value + 1)}>Retry</button></p>}
+      {!filterQuery && tasksError && <p role="alert">{tasksError} <button type="button" onClick={reloadTasks}>Retry</button></p>}
 
       {/* FILTER SECTION */}
 
@@ -589,7 +376,9 @@ const employees = useMemo(() => {
 
       {/* TASK CONTENT */}
 
-      {tasks.length === 0 ? (
+      {filterLoading || (!filterQuery && tasksLoading) ? (
+        <div className="tasks-empty" role="status">Loading tasks…</div>
+      ) : filteredError ? null : tasks.length === 0 ? (
 
         <div className="tasks-empty">
           No tasks match your filters.
@@ -737,7 +526,7 @@ const employees = useMemo(() => {
 
         <div className="tasks-kanban">
 
-          {STATUSES.filter((status) => status.id !== "testing" || all.some((task) => !task.isServerTask)).map((status) => {
+          {STATUSES.map((status) => {
             const columnTasks = tasks.filter(
               (task) => task.statusId === status.id
             );
@@ -757,13 +546,9 @@ const employees = useMemo(() => {
                   const task = tasks.find((item) => item.id === taskId);
                   if (!task || !task.boardId || task.statusId === status.id) return;
                   setMoveError("");
-                  if ((task.isServerTask && status.id === "testing") || (!task.isServerTask && status.id === "onhold")) {
-                    setMoveError("That status is unavailable for this task.");
-                    return;
-                  }
-                  const nextStatus = { aligned: "alignednext", progress: "inprogress" }[status.id] ?? status.id;
                   try {
-                    await moveTask(task.boardId, task.id, nextStatus);
+                    await moveTask(task.boardId, task.id, status.id);
+                    if (filterQuery) setFilterRetry((value) => value + 1);
                   } catch (error) {
                     setMoveError(error.message);
                   }
@@ -820,7 +605,7 @@ const employees = useMemo(() => {
       )}
       {selectedTask && (
         <TaskDetailModal key={selectedTask.id}
-          task={selectedTask.isServerTask ? serverTasks.find((task) => task.id === selectedTask.id) ?? selectedTask : selectedTask}
+          task={selectedTask.isServerTask ? { ...selectedTask, ...serverTasks.find((task) => task.id === selectedTask.id), projectId: selectedTask.projectId } : selectedTask}
           canEdit={false}
           onClose={() => setSelectedTask(null)} />
       )}

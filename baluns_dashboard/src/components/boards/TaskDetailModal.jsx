@@ -12,7 +12,7 @@ import { initializeCommentEditor, RichToolbar, useCommentMentions } from "../com
 import { safeCommentHtml } from "../../utils/commentHtml.js";
 import { useComments, useFocusComment } from "../common/useComments.js";
 import { API_BASE_URL } from "../../config/env.js";
-import { TASK_COLUMNS } from "../../utils/taskApi.js";
+import { TASK_COLUMNS, TASK_PRIORITIES } from "../../utils/taskApi.js";
 import { useEmployees } from "../../context/EmployeesContext.jsx";
 import { COLUMNS } from "../../data/columns.js";
 import { useProjects } from "../../context/ProjectsContext.jsx";
@@ -610,7 +610,7 @@ const employees = useMemo(
                 {serverTask && <div className="detail-row">
                   <span className="detail-label">Priority</span>
                   <Dropdown compact disabled={!canEdit} value={task.priority}
-                    options={[{ id: "low", title: "Low" }, { id: "medium", title: "Medium" }, { id: "high", title: "High" }]}
+                    options={TASK_PRIORITIES}
                     onChange={(priority) => updateRef.current({ priority })} />
                 </div>}
                 {dateProblem && <p className="detail-date-error">End date is before the start date.</p>}
