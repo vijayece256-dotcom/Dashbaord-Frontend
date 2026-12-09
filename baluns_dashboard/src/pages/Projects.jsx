@@ -65,8 +65,8 @@ export default function Projects() {
   const { key: navigationKey, state } = useLocation();
   const navigate = useNavigate();
 
-  const { boards = [] } = useBoards();
-  const { employees = [] } = useEmployees();
+  const { boards = [], teamBoards = [], boardTeamsError } = useBoards();
+  const { employees = [], refreshEmployees } = useEmployees();
   const { isAdmin } = useAuth();
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState({
@@ -164,18 +164,12 @@ export default function Projects() {
     setEditingProject("new");
   };
 
-  const openDetails = async (project) => {
+  const openDetails = (project) => {
     if (!project) return;
-    const requestId = ++detailRequestId.current;
+    detailRequestId.current += 1;
     setActionError("");
     setEditingProject(null);
     setSelectedProject(project);
-    try {
-      const detail = await getProject(project.id);
-      if (requestId === detailRequestId.current) setSelectedProject(detail);
-    } catch (err) {
-      setActionError(err.message || "Unable to load project details.");
-    }
   };
 
   const openEdit = async (project) => {
@@ -183,7 +177,7 @@ export default function Projects() {
     const requestId = ++detailRequestId.current;
     setActionError("");
     try {
-      const detail = await getProject(project.id);
+      const [detail] = await Promise.all([getProject(project.id), refreshEmployees()]);
       if (requestId === detailRequestId.current) {
         setSelectedProject(null);
         setEditingProject(detail);
@@ -199,7 +193,7 @@ export default function Projects() {
     const requestId = ++detailRequestId.current;
     let cancelled = false;
     setActionError("");
-    getProject(editProjectId).then((project) => {
+    Promise.all([getProject(editProjectId), refreshEmployees()]).then(([project]) => {
       if (!cancelled && detailRequestId.current === requestId) {
         setSelectedProject(null);
         setEditingProject(project);
@@ -210,7 +204,7 @@ export default function Projects() {
       if (!cancelled && detailRequestId.current === requestId) navigate("/projects", { replace: true });
     });
     return () => { cancelled = true; };
-  }, [editProjectId, getProject, isAdmin, navigate]);
+  }, [editProjectId, getProject, isAdmin, navigate, refreshEmployees]);
 
   const saveProject = async (data) => {
     if (!isAdmin) return;
@@ -346,9 +340,9 @@ export default function Projects() {
         </Button>}
       </PageHeader>
 
-      {((hasFilters ? currentResults?.error : error) || actionError) && (
+      {((hasFilters ? currentResults?.error : error) || actionError || boardTeamsError) && (
         <p className="settings-notice" role="alert">
-          {actionError || (hasFilters ? currentResults?.error : error)}
+          {actionError || (hasFilters ? currentResults?.error : error) || boardTeamsError}
         </p>
       )}
 
@@ -416,8 +410,7 @@ export default function Projects() {
             label="Team"
             value={filters.team}
             onChange={setFilter("team")}
-            options={toOptions([...new Set(projects.flatMap((project) => project.teamNames?.length
-              ? project.teamNames : [project.team]).filter(Boolean))].sort())}
+            options={toOptions(unique(teamBoards, "name"))}
           />
 
           <Dropdown

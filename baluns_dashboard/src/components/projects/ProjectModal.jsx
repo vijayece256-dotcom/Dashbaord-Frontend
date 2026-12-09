@@ -3,8 +3,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Modal from "../common/Modal.jsx";
 import { useAuth } from "../../context/AuthContext.jsx";
-import { getProjectTasks, getTaskActivity, normalizeTask, taskRequest, TASK_COLUMNS } from "../../utils/taskApi.js";
+import { getProjectTasks, getTaskActivity, normalizeTask, taskRequest, TASK_COLUMNS, TASK_PRIORITIES } from "../../utils/taskApi.js";
 import { useProjects } from "../../context/ProjectsContext.jsx";
+import { useBoards } from "../../context/BoardsContext.jsx";
+import { useEmployees } from "../../context/EmployeesContext.jsx";
 import Button from "../common/Button.jsx";
 import Dropdown from "../common/Dropdown.jsx";
 import {
@@ -14,7 +16,6 @@ import {
 import {
   belongsTo,
   bucket,
-  taskMembers,
   taskActivity,
 } from "../../utils/projectTasks.js";
 import DeleteCommentDialog from "../common/DeleteCommentDialog.jsx";
@@ -65,11 +66,11 @@ export default function ProjectModal({
   onLoadActivity,
   focusCommentId,
   readOnly = false,
-  actorName = "Project Manager",
   onEdit,
   onClose,
 }) {
-  const { projects, updateProject } = useProjects();
+  const { getProject, updateProject } = useProjects();
+  const { fetchEmployee } = useEmployees();
   const { token, isAdmin, user } = useAuth();
   const canEditDetails = !readOnly && (isAdmin || user?.isReportingManager === true);
   const [projectDraft, setProjectDraft] = useState(null);
@@ -80,10 +81,37 @@ export default function ProjectModal({
   const [taskListRetry, setTaskListRetry] = useState(0);
   const [selectedTaskId, setSelectedTaskId] = useState(null);
   const [showUploadSoon, setShowUploadSoon] = useState(false);
-  const liveProject =
-    projects?.find(
-      (item) => String(item.id) === String(project?.id)
-    ) || project;
+  const projectId = project?.id;
+  const [detail, setDetail] = useState(null);
+  const [detailsError, setDetailsError] = useState("");
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const [memberRecords, setMemberRecords] = useState([]);
+  const liveProject = detail?.id === projectId ? detail : project;
+  const memberIds = detail?.id === projectId ? detail?.memberIds : null;
+
+  useEffect(() => {
+    if (!token || !projectId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setDetailsError("");
+    getProject(projectId, signal)
+      .then((updated) => { if (!signal.aborted) setDetail(updated); })
+      .catch((error) => { if (!signal.aborted) setDetailsError(error.message || "Unable to refresh project details."); });
+    return () => controller.abort();
+  }, [getProject, projectId, refreshVersion, token]);
+
+  useEffect(() => {
+    if (!token || !memberIds) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    Promise.allSettled([...new Set(memberIds)].map((id) => fetchEmployee(id, signal)))
+      .then((results) => {
+        if (!signal.aborted) setMemberRecords(results.flatMap((result) =>
+          result.status === "fulfilled" ? [result.value] : []
+        ));
+      });
+    return () => controller.abort();
+  }, [fetchEmployee, memberIds, token]);
 
   const saveProject = canEditDetails ? onUpdateProject || updateProject : null;
 
@@ -92,6 +120,7 @@ export default function ProjectModal({
   const [nextStatus, setNextStatus] = useState(
     liveProject?.status || "upcoming"
   );
+  useEffect(() => { setNextStatus(liveProject?.status || "upcoming"); }, [liveProject?.status]);
   const [holdReason, setHoldReason] = useState("");
   const [commentText, setCommentText] = useState("");
   const [commentToDelete, setCommentToDelete] = useState(null);
@@ -159,9 +188,8 @@ export default function ProjectModal({
       });
 
     return () => { cancelled = true; };
-  }, [tab, liveProject?.id, onLoadActivity]);
+  }, [tab, liveProject?.id, onLoadActivity, refreshVersion]);
 
-  const projectId = liveProject?.id;
   useEffect(() => {
     if (!token || !projectId) return;
     const controller = new AbortController();
@@ -172,7 +200,7 @@ export default function ProjectModal({
       .then((items) => { if (!signal.aborted) setTaskList({ projectId, items }); })
       .catch((error) => { if (!signal.aborted) setTaskListError(error.message); });
     return () => controller.abort();
-  }, [token, projectId, taskListRetry]);
+  }, [token, projectId, taskListRetry, refreshVersion]);
 
   const projectTasks = useMemo(() => {
     if (!liveProject) return [];
@@ -182,34 +210,11 @@ export default function ProjectModal({
   }, [tasks, liveProject, projectId, taskList]);
   const selectedProjectTask = projectTasks.find((task) => task.id === selectedTaskId);
 
-  const members = useMemo(() => {
-    const assigned = (liveProject?.memberIds || [])
-      .map((id) =>
-        employees.find(
-          (employee) =>
-            String(employee.id) === String(id) ||
-            String(employee.empId) === String(id)
-        )
-      )
-      .filter(Boolean);
-
-    const fromTasks = taskMembers(projectTasks).map(
-      (member) =>
-        employees.find(
-          (employee) =>
-            String(employee.id) === String(member.id) ||
-            employee.name === member.name
-        ) || member
-    );
-
-    return [...assigned, ...fromTasks].filter(
-      (member, index, list) =>
-        list.findIndex(
-          (other) =>
-            String(other.id) === String(member.id)
-        ) === index
-    );
-  }, [liveProject, employees, projectTasks]);
+  const members = useMemo(() => [...new Set(liveProject?.memberIds ?? [])].map((id) =>
+    [...memberRecords, ...employees].find((employee) =>
+      String(employee.id) === String(id) || String(employee.empId) === String(id)
+    ) ?? { id, name: "Employee details unavailable" }
+  ), [liveProject?.memberIds, memberRecords, employees]);
 
   const candidates = employees.filter(
     (employee) =>
@@ -291,9 +296,11 @@ export default function ProjectModal({
     setSaving(true);
     setError("");
     try {
-      await saveProject(liveProject.id, projectDraft);
+      const updated = await saveProject(liveProject.id, projectDraft);
+      if (updated?.id === projectId) setDetail(updated);
       setProjectDraft(null);
-      void refreshActivityItems();
+      projectComments.reload();
+      setRefreshVersion((version) => version + 1);
     } catch (error) {
       setError(error.message || "Could not save project details.");
     } finally {
@@ -322,35 +329,18 @@ export default function ProjectModal({
     setError("");
     setSaving(true);
 
-    const at = new Date().toISOString();
-
-    const entry = {
-      id: `status-${Date.now()}`,
-      from: liveProject.status,
-      to: nextStatus,
-      by: actorName,
-      at,
-      text: `Status changed from ${status.title} to ${
-        statusById(nextStatus)?.title || nextStatus
-      }${reason ? ` — ${reason}` : ""}`,
-    };
-
-    const statusChanged = nextStatus !== liveProject.status;
-    const changes = {
-      status: nextStatus,
-      statusHistory: statusChanged
-        ? [...(liveProject.statusHistory || []), entry]
-        : liveProject.statusHistory || [],
-    };
+    const changes = { status: nextStatus };
 
     try {
-      await saveProject(liveProject.id, changes);
+      const updated = await saveProject(liveProject.id, changes);
+      if (updated?.id === projectId) setDetail(updated);
+      setRefreshVersion((version) => version + 1);
       if (nextStatus === "hold" && reason) {
         if (!await projectComments.save(reason)) {
           throw new Error("Status saved, but the reason could not be posted as a comment.");
         }
-        await refreshActivityItems();
       }
+      projectComments.reload();
       setHoldReason("");
     } catch (err) {
       setError(
@@ -448,6 +438,9 @@ export default function ProjectModal({
           ))}
         </nav>
 
+        {detailsError && <p className="pd-error" role="alert">{detailsError}{" "}
+          <button type="button" className="pd-link" onClick={() => setRefreshVersion((version) => version + 1)}>Retry</button>
+        </p>}
         {error && (
           <p className="pd-error" role="alert">
             {error}
@@ -498,13 +491,6 @@ export default function ProjectModal({
                   <div>
                     <dt>Project owner</dt>
                     <dd>{liveProject.owner || "-"}</dd>
-                  </div>
-
-                  <div>
-                    <dt>Department</dt>
-                    <dd>
-                      {liveProject.department || "-"}
-                    </dd>
                   </div>
 
                   <div>
@@ -857,7 +843,7 @@ export default function ProjectModal({
             </p>}
             {!taskList && !taskListError && token && <p className="pd-empty" role="status">Loading project tasks…</p>}
             {selectedProjectTask ? (
-              <ProjectTaskDetails key={selectedProjectTask.id} task={selectedProjectTask} token={token}
+              <ProjectTaskDetails key={selectedProjectTask.id} task={selectedProjectTask} token={token} canEdit={canManage}
                 onBack={() => setSelectedTaskId(null)} />
             ) : projectTasks.length > 0 ? (
               <ul className="pd-tasks">
@@ -1030,7 +1016,10 @@ function taskStatusLabel(status) {
   return TASK_COLUMNS.find((column) => column.id === status)?.title || "Pending";
 }
 
-function ProjectTaskDetails({ task, token, onBack }) {
+function ProjectTaskDetails({ task, token, canEdit, onBack }) {
+  const { updateTask } = useBoards();
+  const [pendingPriority, setPendingPriority] = useState(false);
+  const [priorityError, setPriorityError] = useState("");
   const [detail, setDetail] = useState(null);
   const [activity, setActivity] = useState(null);
   const [detailError, setDetailError] = useState("");
@@ -1059,6 +1048,21 @@ function ProjectTaskDetails({ task, token, onBack }) {
 
   const current = detail ?? task;
   const history = task.isServerTask ? activity : taskActivity([task]);
+
+  async function savePriority(priority) {
+    if (!canEdit || !task.isServerTask || pendingPriority || priority === current.priority) return;
+    setPendingPriority(true);
+    setPriorityError("");
+    try {
+      await updateTask(current.boardId, current.id, { priority });
+      setDetail({ ...current, priority });
+      setRetry((value) => value + 1);
+    } catch (error) {
+      setPriorityError(error.message || "Unable to update task priority.");
+    } finally {
+      setPendingPriority(false);
+    }
+  }
   return (
     <section className="pd-card pd-project-task-details">
       <div className="pd-project-task-header">
@@ -1071,10 +1075,17 @@ function ProjectTaskDetails({ task, token, onBack }) {
       <dl className="pd-project-task-fields">
         <div><dt>Status</dt><dd>{taskStatusLabel(current.status)}</dd></div>
         <div><dt>Assignee</dt><dd>{current.assignee || "Unassigned"}</dd></div>
-        <div><dt>Priority</dt><dd>{current.priority || "—"}</dd></div>
+        <div>
+          <dt>Priority</dt>
+          <dd>{canEdit && task.isServerTask
+            ? <Dropdown compact label="Task priority" value={current.priority} options={TASK_PRIORITIES}
+                disabled={pendingPriority} onChange={savePriority} />
+            : current.priority || "—"}</dd>
+        </div>
         <div><dt>Start date</dt><dd>{fmtDate(current.startDate)}</dd></div>
         <div><dt>Due date</dt><dd>{fmtDate(current.dueDate || current.endDate)}</dd></div>
       </dl>
+      {priorityError && <p className="pd-error" role="alert">{priorityError}</p>}
       {current.description && <p className="pd-project-task-description">{commentTextContent(current.description)}</p>}
       <h4>Task activity</h4>
       {activityError && <p className="pd-error" role="alert">{activityError}</p>}

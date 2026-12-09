@@ -131,8 +131,6 @@
   .tk-id { color: #8a8a96; font-family: monospace; }
   .tk-title { font-weight: 600; white-space: normal !important; min-width: 180px; }
   
-  .tk-people { display: flex; }
-  .tk-people > span + span { margin-left: -6px; }
   
   .tk-priority {
     display: inline-block;
@@ -160,5 +158,32 @@
     grid-template-columns: repeat(4, minmax(260px, 1fr));
     gap: 14px;
     overflow-x: auto;
+    grid-auto-rows: minmax(0, 1fr);
+    max-height: 38rem;
   }
-  .tasks-kanban .kanban-col { min-height: 420px; }
+
+  .tasks-kanban .kanban-col-head,
+  .tasks-kanban .kanban-col-body > * {
+    flex-shrink: 0;
+  }
+
+  @media (min-width: 801px) and (min-height: 600px) {
+    .content:has(> .tasks-page) {
+      overflow: hidden;
+    }
+
+    .tasks-page {
+      flex: 1;
+      min-height: 0;
+    }
+
+    .tasks-head,
+    .tasks-filters {
+      flex-shrink: 0;
+    }
+
+    .tasks-kanban,
+    .tasks-table-wrap {
+      min-height: 0;
+    }
+  }

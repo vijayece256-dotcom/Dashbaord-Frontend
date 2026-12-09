@@ -45,6 +45,7 @@ export default function TaskCard({
   onDelete,
   onOpen,
   readOnly = false,
+  showAssignee = true,
   canDrag = !readOnly,
   tag,
   tint,          // column colour, used to tint the card
@@ -181,7 +182,7 @@ export default function TaskCard({
             )}
           </div>
 
-          {task.assignee && (
+          {showAssignee && task.assignee && (
             <span
               className="task-avatar"
               style={{ background: avatarBg, color: avatarFg }}

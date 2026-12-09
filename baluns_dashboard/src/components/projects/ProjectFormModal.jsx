@@ -1,6 +1,6 @@
 
 import { useMemo, useState } from "react";
-import { X, Search } from "lucide-react";
+import { ChevronDown, X, Search } from "lucide-react";
 import Modal from "../common/Modal.jsx";
 import Dropdown from "../common/Dropdown.jsx";
 import DatePicker from "../common/DatePicker.jsx";
@@ -236,14 +236,14 @@ const filteredEmployees = useMemo(() => {
             {errors.owner && <small>{errors.owner}</small>}
           </div>
 
-          <div className="pf-field">
+          {/* <div className="pf-field">
             <label>Department</label>
             <input
               value={form.department}
               onChange={(e) => update("department", e.target.value)}
               placeholder="Department"
             />
-          </div>
+          </div> */}
 
           <div className="pf-field">
             <label>
@@ -327,7 +327,7 @@ const filteredEmployees = useMemo(() => {
                   Select employees working on this project
                 </span>
               )}
-              <span className="pf-chevron">⌄</span>
+              <ChevronDown size={16} className={employeeOpen ? "pf-chevron pf-chevron-open" : "pf-chevron"} aria-hidden="true" />
             </div>
 
             {employeeOpen && (

@@ -5,7 +5,6 @@ import { getFilteredTasks, taskFilterQuery, TASK_COLUMNS, TASK_PRIORITIES } from
 import { useAuth } from "../context/AuthContext.jsx";
 import { useProjects } from "../context/ProjectsContext.jsx";
 import { useBoards } from "../context/BoardsContext.jsx";
-import Avatar from "../components/common/Avatar.jsx";
 import TaskDetailModal from "../components/boards/TaskDetailModal.jsx";
 import TaskCard, { TASK_DRAG_TYPE } from "../components/boards/TaskCard.jsx";
 import Dropdown from "../components/common/Dropdown.jsx";
@@ -189,7 +188,6 @@ export default function Tasks() {
     department: departmentNames.get(task.boardId) || task.teamName || "",
     project: projectsById.get(task.projectId) || projectsByCode.get(task.projectCode) || task.project || task.projectCode || "",
     statusId: task.status,
-    people: task.assignee ? [task.assignee] : [],
     start: task.startDate || "",
     end: task.endDate || task.dueDate || "",
   }));
@@ -247,7 +245,7 @@ export default function Tasks() {
         </div>
       </header>
 
-      {user && !isAdmin && (
+      {/* {user && !isAdmin && (
         <label>
           Task scope{" "}
           <select value={allTasks === null ? "both" : allTasks ? "projects" : "assigned"} onChange={(event) => {
@@ -259,7 +257,7 @@ export default function Tasks() {
             <option value="projects">My projects</option>
           </select>
         </label>
-      )}
+      )} */}
       {/* {tasksLoading && <p role="status">Loading tasks…</p>}
       {detailStatus.loading && <p role="status">Loading task details…</p>} */}
       {detailStatus.error && <p role="alert">{detailStatus.error}</p>}
@@ -397,7 +395,6 @@ export default function Tasks() {
                 <th>Task</th>
                 <th>Project</th>
                 <th>Department</th>
-                <th>Assignees</th>
                 <th>Reporter</th>
                 <th>Priority</th>
                 <th>Status</th>
@@ -434,30 +431,6 @@ export default function Tasks() {
 
                   <td>
                     {task.department}
-                  </td>
-
-                  {/* ASSIGNEES */}
-
-                  <td>
-                    <div className="tk-people">
-                      {task.people.length === 0 && "-"}
-
-                      {task.people.map((name, i) => (
-                        <span
-                          key={`${name}-${i}`}
-                          title={
-                            i === 0
-                              ? `${name} (primary)`
-                              : name
-                          }
-                        >
-                          <Avatar
-                            name={name}
-                            size="sm"
-                          />
-                        </span>
-                      ))}
-                    </div>
                   </td>
 
                   {/* REPORTER */}
@@ -592,6 +565,7 @@ export default function Tasks() {
                       canDrag={isAdmin && Boolean(task.boardId)}
                       onOpen={() => openTask(task)}
                       tag={task.department}
+                      showAssignee={false}
                     />
                   ))}
 

@@ -19,7 +19,6 @@ import { useProjects } from "../../context/ProjectsContext.jsx";
 import { useBoards } from "../../context/BoardsContext.jsx";
 import { useAuth } from "../../context/AuthContext.jsx";
 import { toEditorHtml } from "../../utils/richText.js";
-import { generateDummyEmployees } from "../../data/dummyEmployees.js";
 import Dropdown from "../common/Dropdown.jsx";
 import DatePicker from "../common/DatePicker.jsx";
 import "./CreateBoardModal.css";
@@ -97,13 +96,15 @@ export default function TaskDetailModal({ task, onUpdate, onAddComment, onEditCo
   const { user: currentUser, isAdmin, token } = useAuth();
   const { projects = [] } = useProjects();
   const { boards = [], rememberTaskComments, updateTask } = useBoards();
-  const { employees: accountEmployees } = useEmployees();
+  const { employees: accountEmployees, fetchEmployee, getActiveEmployees } = useEmployees();
   const [saveError, setSaveError] = useState("");
   const serverTask = task.isServerTask;
   const [updatedStatus, setUpdatedStatus] = useState(null);
+  const [updatedPriority, setUpdatedPriority] = useState(null);
+  const [savingPriority, setSavingPriority] = useState(false);
   const [updatedDates, setUpdatedDates] = useState({});
-  const canEditTaskFields = canEdit || (serverTask && isAdmin);
-  const canEditStatusAndStart = canEditTaskFields || Boolean(serverTask && currentUser);
+  const canEditTaskFields = serverTask ? Boolean(currentUser && token) : canEdit;
+  const canEditStatusAndStart = canEditTaskFields;
   const canComment = Boolean(serverTask ? currentUser : onAddComment && canEdit);
   const apiComments = useComments("task", serverTask ? task.id : null);
   const loadedComments = apiComments.comments;
@@ -115,8 +116,8 @@ export default function TaskDetailModal({ task, onUpdate, onAddComment, onEditCo
   const [savingComment, setSavingComment] = useState(false);
 
 const employees = useMemo(
-  () => serverTask ? accountEmployees.filter((employee) => employee.isActive !== false) : generateDummyEmployees(boards),
-  [accountEmployees, boards, serverTask]
+  () => accountEmployees.filter((employee) => employee.isActive !== false),
+  [accountEmployees]
 );
   const linkedProject = projects.find((project) => String(project.id) === String(task.projectId));
   const projectName = task.project || linkedProject?.name;
@@ -145,20 +146,44 @@ const employees = useMemo(
   const [assignee, setAssignee] = useState(task.assignee || "");
   const selectedAssignee = findEmployee(assignee);
   const teamId = task.boardId ?? boards.find((board) => board.tasks.some((item) => item.id === task.id))?.id;
-  const teamEmployees = employees.filter((employee) => teamId && String(employee.teamId) === String(teamId));
+  const [loadedAssignees, setLoadedAssignees] = useState(null);
+  const teamEmployees = (loadedAssignees ?? employees).filter((employee) => teamId && String(employee.teamId) === String(teamId));
   const assigneeValue = serverTask
     ? task.employeeId || (task.assignee ? "current-assignee" : "")
     : String(selectedAssignee?.id ?? selectedAssignee?.empId ?? "");
   const teamOptions = teamEmployees.map(employeeOption);
-  const findTeamEmployee = (id) => teamEmployees.find((employee) => String(employee.id ?? employee.empId) === String(id));
+  const [assigneeMessage, setAssigneeMessage] = useState("");
+  const assigneeRequest = useRef(null);
+  useEffect(() => () => assigneeRequest.current?.abort(), [teamId, task.id, task.projectId, token]);
+
+  const loadAssignees = async () => {
+    if (!serverTask || !teamId || !currentUser || loadedAssignees || assigneeRequest.current) return;
+
+    const controller = new AbortController();
+    assigneeRequest.current = controller;
+    setAssigneeMessage("Loading employees…");
+    try {
+      const ids = new Set([currentUser.id, ...(linkedProject?.memberIds ?? []), task.employeeId].filter(Boolean));
+      const people = isAdmin || currentUser.isReportingManager
+        ? await getActiveEmployees(controller.signal)
+        : await Promise.all([...ids].map((id) => fetchEmployee(id, controller.signal)));
+      if (!controller.signal.aborted) {
+        setLoadedAssignees(people.filter((employee) => employee.isActive !== false));
+        setAssigneeMessage("No employees available for this team.");
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) setAssigneeMessage(error.message || "Could not load employees.");
+    } finally {
+      if (assigneeRequest.current === controller) assigneeRequest.current = null;
+    }
+  };
   const unassigned = { id: "", title: "Unassigned", color: "#a5a0a5", showAsChip: true };
   const assigneeOptions = [unassigned, ...teamOptions.map((option) =>
     serverTask && option.id === String(assigneeValue) && task.assignee
       ? { ...option, title: task.assignee, subtitle: undefined }
       : option)];
-  const assigneeFallback = assigneeValue ? { title: task.assignee || assignee || "Assigned employee" } : undefined;
-  const canEditReporter = Boolean(serverTask && token && teamId &&
-    (isAdmin || (currentUser?.isReportingManager === true && task.projectId)));
+  const assigneeFallback = assigneeValue ? { title: task.assignee || assignee || "Assigned employee" } : unassigned;
+  const canEditReporter = Boolean(serverTask && canEditTaskFields && teamId);
   const [reporterOptions, setReporterOptions] = useState([]);
   const [reporterMessage, setReporterMessage] = useState("");
   const [reporterSaving, setReporterSaving] = useState(false);
@@ -176,6 +201,14 @@ const employees = useMemo(
     setReporterOptions([]);
     setReporterMessage("Loading reporting managers…");
     try {
+      if (!isAdmin) {
+        const profile = await fetchEmployee(currentUser.id, controller.signal);
+        if (controller.signal.aborted) return;
+        const { reportingManagerId, manager } = profile;
+        setReporterOptions(reportingManagerId && manager ? [{ id: reportingManagerId, title: manager }] : []);
+        setReporterMessage("No reporting manager assigned to your profile.");
+        return;
+      }
       const params = new URLSearchParams({ teamId });
       if (task.projectId) params.set("projectId", task.projectId);
       const response = await fetch(API_BASE_URL + "/v1/employee/manager?" + params, {
@@ -530,18 +563,20 @@ const employees = useMemo(
                       selectedAsChips
                       value={assigneeValue}
                       selectedOption={assigneeFallback}
-                      options={assigneeOptions}
+                      options={serverTask && assigneeMessage && !teamOptions.length ? [] : assigneeOptions}
+                      emptyMessage={assigneeMessage}
+                      onOpen={loadAssignees}
                       disabled={!canEditTaskFields}
                       onChange={(id) => {
-                        const employee = findTeamEmployee(id);
-                        const name = employee?.name || "";
-                        if (serverTask) return updateRef.current({ employeeId: id, assignee: name });
+                        const name = assigneeOptions.find((option) => option.id === id)?.title;
+                        const assigneeName = id ? name ?? "" : "";
+                        if (serverTask) return updateRef.current({ employeeId: id, assignee: assigneeName });
 
-                        setAssignee(name);
-                        draft.current.assignee = name;
-                        saved.current.assignee = name;
+                        setAssignee(assigneeName);
+                        draft.current.assignee = assigneeName;
+                        saved.current.assignee = assigneeName;
 
-                        updateRef.current({ assignee: name });
+                        updateRef.current({ assignee: assigneeName });
                       }}
                     />
                   </div>
@@ -608,10 +643,16 @@ const employees = useMemo(
                   />
                 </div>
                 {serverTask && <div className="detail-row">
-                  <span className="detail-label">Priority</span>
-                  <Dropdown compact disabled={!canEdit} value={task.priority}
+                  <label className="detail-label" htmlFor="detail-priority">Priority</label>
+                  <Dropdown id="detail-priority" compact disabled={!isAdmin || savingPriority}
+                    value={updatedPriority ?? task.priority}
                     options={TASK_PRIORITIES}
-                    onChange={(priority) => updateRef.current({ priority })} />
+                    onChange={async (priority) => {
+                      if (priority === (updatedPriority ?? task.priority)) return;
+                      setSavingPriority(true);
+                      if (await updateRef.current({ priority })) setUpdatedPriority(priority);
+                      setSavingPriority(false);
+                    }} />
                 </div>}
                 {dateProblem && <p className="detail-date-error">End date is before the start date.</p>}
 

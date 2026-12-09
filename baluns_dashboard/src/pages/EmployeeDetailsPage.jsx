@@ -22,7 +22,7 @@ import EmployeeDetailModal from "../components/team/EmployeeDetailModal.jsx";
 import EmployeeFormModal from "../components/team/EmployeeFormModal.jsx";
 import PageSkeleton from "../components/common/PageSkeleton.jsx";
 
-import "./TeamPage.css";
+import "./EmployeeDetailsPage.css";
 
 const PAGE_SIZE = 8;
 
@@ -49,7 +49,7 @@ const mergeEmployee = (base, detail) => {
   return merged;
 };
 
-export default function TeamPage() {
+export default function EmployeeDetailsPage() {
   const {
     employees: adminEmployees = [],
     accounts = [],
@@ -71,7 +71,7 @@ export default function TeamPage() {
   } = useEmployees();
 
   const { projects = [], refreshProjects, error: projectsError } = useProjects();
-  const { boards = [] } = useBoards();
+  const { teamBoards = [], boardTeamsError } = useBoards();
 
 
   const { isAdmin, token, user } = useAuth();
@@ -82,6 +82,31 @@ export default function TeamPage() {
   const projectBoardOptions = projects.filter((project) => !loadsManagerEmployees ||
     (managerTeam && project.teamNames?.some((name) => normalize(name) === managerTeam)));
   const [managerEmployees, setManagerEmployees] = useState(null);
+  const [designationList, setDesignationList] = useState(null);
+  const [designationError, setDesignationError] = useState("");
+
+  useEffect(() => {
+    if (!token || !isAdmin) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setDesignationList(null);
+    setDesignationError("");
+
+    fetch(API_BASE_URL + "/v1/team/designation", {
+      headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+      cache: "no-store",
+      signal,
+    }).then(async (response) => {
+      if (!response.ok) throw new Error("Unable to load designations.");
+      const items = await response.json();
+      if (!Array.isArray(items)) throw new Error("Invalid designations response.");
+      if (!signal.aborted) setDesignationList({ token, items });
+    }).catch((error) => {
+      if (!signal.aborted) setDesignationError(error.message);
+    });
+
+    return () => controller.abort();
+  }, [token, isAdmin, navigationKey]);
   const employees = loadsManagerEmployees ? managerEmployees?.items ?? [] : adminEmployees;
   const loading = loadsManagerEmployees ? managerEmployees === null : adminLoading;
   const error = loadsManagerEmployees ? managerEmployees?.error : adminError;
@@ -115,12 +140,8 @@ export default function TeamPage() {
   const [employeeSearch, setEmployeeSearch] = useState(null);
   const [searchVersion, setSearchVersion] = useState(0);
   const searchQuery = query.trim();
-  const serverSearch = Boolean(token && searchQuery.length >= 3);
-  const searchTeam = loadsManagerEmployees ? "" : team;
-  const searchProject = project
-    ? projects.find((item) => String(getId(item)) === project)?.projectID || project
-    : "";
-  const searchKey = serverSearch ? JSON.stringify([navigationKey, searchQuery, searchTeam, role, searchProject, searchVersion]) : null;
+  const serverSearch = Boolean(token && (searchQuery.length >= 3 || team || role || project));
+  const searchKey = serverSearch ? JSON.stringify([navigationKey, searchQuery, team, role, project, searchVersion]) : null;
   const currentSearch = employeeSearch?.key === searchKey ? employeeSearch : null;
   const searchingEmployees = serverSearch && !currentSearch;
 
@@ -133,9 +154,9 @@ export default function TeamPage() {
     const timer = window.setTimeout(() => {
       getActiveEmployees(controller.signal, {
         q: searchQuery,
-        team: searchTeam,
-        role,
-        projectCode: searchProject,
+        team,
+        designation: role,
+        projectId: project,
       }).then((items) => {
         if (!controller.signal.aborted) setEmployeeSearch({ key: searchKey, items });
       }).catch((error) => {
@@ -146,7 +167,7 @@ export default function TeamPage() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [searchKey, searchQuery, searchTeam, role, searchProject, getActiveEmployees]);
+  }, [searchKey, searchQuery, team, role, project, getActiveEmployees]);
 
   const [page, setPage] = useState(1);
 
@@ -186,23 +207,16 @@ export default function TeamPage() {
     })),
   ];
 
-  const teamOptions = opts(
-    "All Departments",
-    [
-      ...new Set(
-        employees.map((employee) => employee.team).filter(Boolean)
-      ),
-    ].sort()
-  );
+  const teamOptions = opts("All Departments", [
+    ...new Set(teamBoards.map((board) => board.name).filter(Boolean)),
+  ].sort());
 
-  const roleOptions = opts(
-    "All Roles",
-    [
-      ...new Set(
-        employees.map((employee) => employee.role).filter(Boolean)
-      ),
-    ].sort()
-  );
+  const availableRoles = isAdmin
+    ? (designationList?.token === token ? designationList?.items ?? [] : [])
+        .filter((designation) => designation.isActive !== false && designation.team?.isActive !== false)
+        .map((designation) => designation.name)
+    : employees.map((employee) => employee.role);
+  const roleOptions = opts("All Roles", [...new Set(availableRoles.filter(Boolean))].sort());
 
   const projectOptions = [
     { id: "", title: "All Projects" },
@@ -221,112 +235,17 @@ export default function TeamPage() {
   const filtered = useMemo(() => {
     if (serverSearch) return currentSearch?.items ?? [];
 
-    const selectedProject = projects.find(
-      (projectItem) =>
-        String(getId(projectItem)) === String(project)
-    );
-
-    const allTasks = boards.flatMap((board) =>
-      (board.tasks || []).map((task) => ({
-        ...task,
-        boardId: getId(board),
-      }))
-    );
-
-    return employees.filter((employee) => {
-      const searchText = [
+    const needle = normalize(query);
+    return employees.filter((employee) =>
+      normalize([
         employee.name,
         getEmployeeCode(employee),
         employee.email,
         employee.role,
         employee.team,
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-
-      const matchesSearch = searchText.includes(normalize(query));
-
-      const matchesTeam =
-        loadsManagerEmployees || !team || employee.team === team;
-
-      const matchesRole =
-        !role || employee.role === role;
-
-      let matchesProject = !project;
-
-      if (project && selectedProject) {
-        const selectedProjectId = String(
-          getId(selectedProject)
-        );
-
-        const directMatch =
-          String(employee.projectId || "") === selectedProjectId ||
-          employee.project === selectedProject.name ||
-          (selectedProject.projectID && Array.isArray(employee.projectList) &&
-            employee.projectList.includes(selectedProject.projectID));
-
-        const taskMatch = allTasks.some((task) => {
-          const sameProject =
-            String(task.projectId || "") === selectedProjectId ||
-            (!task.projectId &&
-              task.project === selectedProject.name);
-
-          if (!sameProject) return false;
-
-          const assignee = task.assignee;
-
-          if (!assignee) return false;
-
-          const employeeName = normalize(employee.name);
-
-          if (typeof assignee === "string") {
-            return (
-              !!employeeName &&
-              normalize(assignee) === employeeName
-            );
-          }
-
-          const assigneeId =
-            getId(assignee) || assignee.empId;
-
-          const employeeId =
-            getId(employee) || employee.empId;
-
-          const sameId =
-            !!assigneeId &&
-            !!employeeId &&
-            String(assigneeId) === String(employeeId);
-
-          const sameName =
-            !!employeeName &&
-            normalize(assignee.name) === employeeName;
-
-          return sameId || sameName;
-        });
-
-        matchesProject = directMatch || taskMatch;
-      }
-
-      return (
-        matchesSearch &&
-        matchesTeam &&
-        matchesRole &&
-        matchesProject
-      );
-    });
-  }, [
-    employees,
-    projects,
-    boards,
-    loadsManagerEmployees,
-    serverSearch,
-    currentSearch,
-    query,
-    team,
-    role,
-    project,
-  ]);
+      ].filter(Boolean).join(" ")).includes(needle)
+    );
+  }, [employees, serverSearch, currentSearch, query]);
 
   // ---------------------------------------
   // PAGINATION
@@ -517,10 +436,10 @@ export default function TeamPage() {
   // UI
   // ---------------------------------------
 
-  if (loading) return <PageSkeleton variant="team" />;
+  if (loading) return <PageSkeleton variant="employee-details" />;
 
   return (
-    <div className="team-page">
+    <div className="employee-details-page">
 
       {/* PAGE HEADER */}
 
@@ -564,13 +483,11 @@ export default function TeamPage() {
             />
           </div>
 
-          {!loadsManagerEmployees && (
-            <Dropdown
-              value={team}
-              options={teamOptions}
-              onChange={change(setTeam)}
-            />
-          )}
+          <Dropdown
+            value={team}
+            options={teamOptions}
+            onChange={change(setTeam)}
+          />
 
           <Dropdown
             value={role}
@@ -584,7 +501,9 @@ export default function TeamPage() {
             onChange={change(setProject)}
           />
         </div>
-        {loadsManagerEmployees && projectsError && <p role="alert">{projectsError}</p>}
+        {boardTeamsError && <p role="alert">{boardTeamsError}</p>}
+        {designationError && <p role="alert">{designationError}</p>}
+        {projectsError && <p role="alert">{projectsError}</p>}
         {currentSearch?.error && <p role="alert">{currentSearch.error}</p>}
 
         {/* EMPLOYEE TABLE */}
@@ -682,7 +601,7 @@ export default function TeamPage() {
           featuresLoading={!loadsManagerEmployees && featuresLoading}
           featuresError={loadsManagerEmployees ? "" : featuresError}
           boards={projectBoardOptions}
-          teamBoards={boards.filter((board) => board.isTeamBoard)}
+          teamBoards={teamBoards}
           projects={projects}
           onClose={() => setEditing(undefined)}
           onSave={handleSave}

@@ -231,8 +231,16 @@
   
   .pf-chevron {
     flex-shrink: 0;
-    color: #8c8290;
-    font-size: 18px;
+    color: var(--burgundy-700);
+    transition: transform 0.15s ease;
+  }
+
+  .pf-chevron-open {
+    transform: rotate(180deg);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .pf-chevron { transition: none; }
   }
   
   /* SELECTED EMPLOYEE CHIPS */

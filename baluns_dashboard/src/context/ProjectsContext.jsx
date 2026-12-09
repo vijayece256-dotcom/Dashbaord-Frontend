@@ -242,14 +242,16 @@ export function ProjectsProvider({ children }) {
     refreshTeams();
   }, [token, isAdmin, refreshProjects, refreshTeams]);
 
-  const getProject = useCallback(async (id) => {
+  const getProject = useCallback(async (id, signal) => {
     const projectPath = `${API_PATH}/${encodeURIComponent(id)}`;
-    const result = await request(projectPath);
+    const result = await request(projectPath, { signal, cache: "no-store" });
     const rawProject = result?.project ?? result?.data ?? result;
     const detail = normalizeProject(rawProject, teams);
-    setProjects((items) => items.map((project) =>
-      String(project.id) === String(id) ? { ...project, ...detail } : project
-    ));
+    if (!signal?.aborted) {
+      setProjects((items) => items.map((project) =>
+        String(project.id) === String(id) ? { ...project, ...detail } : project
+      ));
+    }
     return detail;
   }, [request, teams]);
 

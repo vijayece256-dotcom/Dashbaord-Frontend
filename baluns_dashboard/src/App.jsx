@@ -7,7 +7,7 @@ import ChangePassword from "./pages/ChangePassword.jsx";
 import Dashboard from "./pages/Dashboard.jsx";
 import Tasks from "./pages/Tasks.jsx";
 import Projects from "./pages/Projects.jsx";
-import TeamPage from "./pages/TeamPage.jsx";
+import EmployeeDetailsPage from "./pages/EmployeeDetailsPage.jsx";
 import BoardPage from "./pages/BoardPage.jsx";
 import Settings from "./pages/Settings.jsx";
 import Placeholder from "./pages/Placeholder.jsx";
@@ -80,7 +80,8 @@ export default function App() {
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/tasks" element={<Tasks />} />
             <Route path="/projects" element={<Projects />} />
-            <Route path="/team" element={<TeamPage />} />
+            <Route path="/employee-details" element={<EmployeeDetailsPage />} />
+            <Route path="/team" element={<Navigate to="/employee-details" replace />} />
             <Route path="/analytics" element={<Placeholder title="Analytics" />} />
             <Route path="/boards/:boardId" element={<BoardPage />} />
             <Route path="/settings" element={<Settings />} />

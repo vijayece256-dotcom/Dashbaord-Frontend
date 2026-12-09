@@ -1,4 +1,4 @@
-@import '../components/team/Team.css';
+@import '../components/team/EmployeeDetailsLayout.css';
 
 .team-search-loader {
   display: flex;
@@ -18,7 +18,7 @@
   animation: team-search-spin 0.8s linear infinite;
 }
 
-.team-page .team-footer[hidden] { display: none; }
+.employee-details-page .team-footer[hidden] { display: none; }
 
 @keyframes team-search-spin {
   to { transform: rotate(360deg); }

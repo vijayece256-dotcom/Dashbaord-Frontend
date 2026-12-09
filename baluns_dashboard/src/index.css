@@ -36,7 +36,7 @@ h6 {
 .page-header .page-header-title,
 .topbar .topbar-greeting,
 .tasks-page .tasks-head h2,
-.team-page .team-heading h1,
+.employee-details-page .team-heading h1,
 .page-title {
   font-family: var(--font-heading);
   font-weight: 600;
@@ -165,7 +165,7 @@ button {
   color: var(--grey-900);
 }
 
-:root[data-theme="dark"] .content .team-page,
+:root[data-theme="dark"] .content .employee-details-page,
 :root[data-theme="dark"] .content .projects-page,
 :root[data-theme="dark"] .content .tasks-page,
 :root[data-theme="dark"] .content .settings-page,
@@ -262,7 +262,7 @@ button {
   color: #8be0b0;
 }
 
-:root[data-theme="dark"] .content .team-page .team-table-wrap {
+:root[data-theme="dark"] .content .employee-details-page .team-table-wrap {
   background: transparent;
 }
 

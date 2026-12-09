@@ -1,4 +1,4 @@
-.team-page {
+.employee-details-page {
     min-width: 0;
     color: #302634;
     font-size: 13px;
@@ -461,7 +461,7 @@
   }
   
   @media (max-width: 700px) {
-    .team-page {
+    .employee-details-page {
       padding: 12px;
     }
   
@@ -490,7 +490,7 @@
      TEAM PAGE - PROJECTS PAGE STYLE
   ========================================= */
   
-  .team-page {
+  .employee-details-page {
     width: 100%;
     min-width: 0;
     height: calc(100dvh - 120px);
@@ -727,7 +727,7 @@
   ========================================= */
   
   @media (max-width: 900px) {
-    .team-page {
+    .employee-details-page {
       padding: 16px;
       height: calc(100dvh - 100px);
     }
@@ -742,7 +742,7 @@
   }
   
   @media (max-width: 600px) {
-    .team-page {
+    .employee-details-page {
       height: calc(100dvh - 80px);
       padding: 12px;
     }

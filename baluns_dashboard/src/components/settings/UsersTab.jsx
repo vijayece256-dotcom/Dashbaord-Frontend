@@ -28,13 +28,40 @@ const designationName = (employee) => {
     employee.designationName ?? "";
 };
 
+const formatUser = (employee) => ({
+  id: employee._id,
+  name: employeeName(employee),
+  username: employee.username,
+  email: employee.emailaddress,
+  phone: employee.phonenumber,
+  active: employee.isActive,
+  mustChangePassword: employee.isPermanentPassword === false,
+  designation: designationName(employee),
+  team: employee.team?.teamName ?? "",
+  teamId: employee.team?._id ?? "",
+  createdAt: employee.createdAt,
+  updatedAt: employee.updatedAt,
+  role: employee.userType ?? employee.role,
+});
+
+async function loadUsers(token, signal) {
+  const response = await fetch(`${API_BASE_URL}/v1/employee/?isAccountPage=true`, {
+    headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) throw new Error(`Failed to fetch employees (${response.status})`);
+  const data = await response.json();
+  if (!Array.isArray(data)) throw new Error("Invalid employee response.");
+  return data.map(formatUser);
+}
+
 export default function UsersTab() {
   const { fetchAccounts } = useEmployees();
   const {
     user,
     token,
     isAdmin,
-    createUser,
     resetPassword,
   } = useAuth();
   
@@ -62,48 +89,7 @@ export default function UsersTab() {
       setNotice("");
   
       try {
-        const response = await fetch(
-          `${API_BASE_URL}/v1/employee/?isAccountPage=true`,
-          {
-            method: "GET",
-            headers: {
-              Accept: "application/json",
-              Authorization: `Bearer ${token}`,
-            },
-            signal: controller.signal,
-          }
-        );
-  
-        if (!response.ok) {
-          throw new Error(
-            `Failed to fetch employees (${response.status})`
-          );
-        }
-  
-        const data = await response.json();
-  
-        if (!Array.isArray(data)) {
-          throw new Error("Invalid employee response.");
-        }
-  
-        const formattedUsers = data.map((employee) => ({
-          id: employee._id,
-          name: employeeName(employee),
-          username: employee.username,
-          email: employee.emailaddress,
-          phone: employee.phonenumber,
-          active: employee.isActive,
-          mustChangePassword:
-            employee.isPermanentPassword === false,
-          designation: designationName(employee),
-          team: employee.team?.teamName ?? "",
-          teamId: employee.team?._id ?? "",
-          createdAt: employee.createdAt,
-          updatedAt: employee.updatedAt,
-          role: employee.userType ?? employee.role,
-        }));
-  
-        setUsers(formattedUsers);
+        setUsers(await loadUsers(token, controller.signal));
       } catch (error) {
         if (error.name !== "AbortError") {
           setNotice(error.message);
@@ -122,59 +108,29 @@ export default function UsersTab() {
     return () => controller.abort();
   }, [token, isAdmin]);
   
-const handleCreate = async (data) => {
-  setShowAdd(false);
-  setNotice("");
+  const handleCreate = async (data) => {
+    setShowAdd(false);
+    setNotice("");
+    const created = data._id ? formatUser(data) : null;
+    if (created) {
+      setUsers((current) => [created, ...current.filter((item) => item.id !== created.id)]);
+    }
 
-  // Employee Details reads this shared list for its registered-account picker.
-  await fetchAccounts();
-
-  // Refresh the employee list after successful creation.
-  // The POST response may contain the newly created employee.
-  try {
-    const response = await fetch(`${API_BASE_URL}/v1/employee`, {
-      headers: {
-        Accept: "application/json",
-        Authorization: `Bearer ${token}`,
-      },
+    setCredentials({
+      title: "Account created successfully",
+      name: employeeName(data),
+      email: data.emailaddress,
+      password: data.password,
     });
 
-    if (response.ok) {
-      const employees = await response.json();
-
-      if (Array.isArray(employees)) {
-        setUsers(
-          employees.map((employee) => ({
-            id: employee._id,
-            name: employeeName(employee),
-            username: employee.username,
-            email: employee.emailaddress,
-            phone: employee.phonenumber,
-            active: employee.isActive,
-            mustChangePassword: employee.isPermanentPassword === false,
-            designation: designationName(employee),
-            team: employee.team?.teamName ?? "",
-            teamId: employee.team?._id ?? "",
-            createdAt: employee.createdAt,
-            updatedAt: employee.updatedAt,
-            role: employee.userType ?? employee.role,
-          }))
-        );
-      }
-    }
-  } catch (error) {
-    setNotice("Account created, but employee list could not refresh.");
-  }
-
-  setCredentials({
-    title: "Account created successfully",
-    name: employeeName(data),
-    email: data.emailaddress,
-    password: data.password,
-  });
-
-  return { ok: true };
-};
+    await Promise.all([
+      fetchAccounts(),
+      loadUsers(token)
+        .then((next) => setUsers(created && !next.some((item) => item.id === created.id) ? [created, ...next] : next))
+        .catch(() => setNotice("Account created, but the users list could not refresh.")),
+    ]);
+    return { ok: true };
+  };
 
 
   const handleReset = async (person) => {

@@ -1,8 +1,7 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import {
   NavLink,
   useNavigate,
-  useLocation,
 } from "react-router-dom";
 import { API_BASE_URL } from "../../config/env.js";
 import { EMPLOYEE_DETAILS_FEATURE, featureDisplayName } from "../../utils/featureNames.js";
@@ -15,16 +14,13 @@ import {
   BarChart3,
   Settings,
   LogOut,
-  Plus,
   Kanban,
-  Trash2,
   Megaphone,
   Bell,
 } from "lucide-react";
 
 import { useBoards } from "../../context/BoardsContext.jsx";
 import { useAuth } from "../../context/AuthContext.jsx";
-import CreateBoardModal from "../boards/CreateBoardModal.jsx";
 
 import { useNotifications } from "../../context/NotificationContext.jsx";
 import "./Sidebar.css";
@@ -49,7 +45,7 @@ const menu = [
     feature: "projects",
   },
   {
-    to: "/team",
+    to: "/employee-details",
     label: EMPLOYEE_DETAILS_FEATURE,
     icon: Users,
     feature: "team",
@@ -90,15 +86,12 @@ function hasFeatureAccess(user, feature) {
 export default function Sidebar() {
   const { unread } = useNotifications();
   const navigate = useNavigate();
-  const location = useLocation();
 
   const {
     boards = [],
     usesProjectBoards,
     boardTeamsLoading,
     boardTeamsError,
-    addBoard,
-    deleteBoard,
   } = useBoards();
 
   const auth = useAuth();
@@ -122,11 +115,6 @@ export default function Sidebar() {
     );
   const canViewEmployeeDetails = currentUser?.isReportingManager === true &&
     normalize(currentUser?.userType ?? currentUser?.role) === "employee";
-  const canCreateBoard = !usesProjectBoards && (isAdmin || isReportingManager);
-
-  const [showCreate, setShowCreate] = useState(false);
-  const [deletingId, setDeletingId] = useState(null);
-
   const totalTasks = useMemo(
     () =>
       boards.reduce(
@@ -149,49 +137,9 @@ export default function Sidebar() {
 
   const boardViewAllowed =
     usesProjectBoards ||
-    canCreateBoard ||
+    isAdmin || isReportingManager ||
     boards.length > 0 ||
     hasFeatureAccess(currentUser, "boards");
-
-  const handleCreate = (name) => {
-    if (!canCreateBoard) {
-      return;
-    }
-
-    const board = addBoard(name);
-
-    setShowCreate(false);
-
-    if (board?.id) {
-      navigate(`/boards/${board.id}`);
-    }
-  };
-
-  const handleDeleteBoard = async (board) => {
-    if (!isAdmin || deletingId) return;
-
-    const confirmed = window.confirm(
-      `Are you sure you want to delete "${board.name}"?`
-    );
-
-    if (!confirmed) return;
-
-    setDeletingId(board.id);
-
-    try {
-      await deleteBoard(board.id);
-
-      if (location.pathname === `/boards/${board.id}`) {
-        navigate("/dashboard", { replace: true });
-      }
-    } catch (error) {
-      window.alert(
-        error.message || "Unable to delete board."
-      );
-    } finally {
-      setDeletingId(null);
-    }
-  };
 
   const handleLogout = async () => {
     try {
@@ -233,17 +181,6 @@ export default function Sidebar() {
           <div className="boards-head">
             <p className="menu-label">{usesProjectBoards ? "PROJECT BOARDS" : "TEAM BOARDS"}</p>
 
-            {canCreateBoard && (
-              <button
-                type="button"
-                className="add-board-btn"
-                onClick={() => setShowCreate(true)}
-                aria-label="Create board"
-                title="Create board"
-              >
-                <Plus size={14} />
-              </button>
-            )}
           </div>
 
           {boards.length === 0 ? (
@@ -266,22 +203,6 @@ export default function Sidebar() {
                     </span>
                   </NavLink>
 
-                  {isAdmin && !board.isTeamBoard && !board.isProjectBoard && (
-                    <button
-                      type="button"
-                      className="sidebar-board-delete"
-                      title={`Delete ${board.name}`}
-                      aria-label={`Delete ${board.name}`}
-                      disabled={deletingId !== null}
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        handleDeleteBoard(board);
-                      }}
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                  )}
                 </div>
               ))}
             </nav>
@@ -320,15 +241,6 @@ export default function Sidebar() {
         </nav>
       </div>
 
-      {showCreate && (
-        <CreateBoardModal
-          existingNames={boards.map((board) =>
-            board.name.toLowerCase()
-          )}
-          onCreate={handleCreate}
-          onClose={() => setShowCreate(false)}
-        />
-      )}
     </aside>
   );
 }

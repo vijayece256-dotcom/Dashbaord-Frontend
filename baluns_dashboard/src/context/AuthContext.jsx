@@ -137,8 +137,9 @@ export function AuthProvider({ children }) {
 
   const accessToken = session?.token;
   const employeeSession = session?.user?.role === "employee" && !session.user.mustChangePassword;
+  const employeeId = session?.user?.id;
   useEffect(() => {
-    if (!accessToken || !employeeSession || serverStatus !== "online") return;
+    if (!accessToken || !employeeSession || !employeeId || serverStatus !== "online") return;
     const controller = new AbortController();
     let checking = false;
 
@@ -146,7 +147,7 @@ export function AuthProvider({ children }) {
       if (checking || document.visibilityState === "hidden") return;
       checking = true;
       try {
-        const response = await fetch(API_BASE_URL + "/v1/auth/profile", {
+        const response = await fetch(API_BASE_URL + "/v1/employee/" + encodeURIComponent(employeeId), {
           headers: { Authorization: "Bearer " + accessToken },
           cache: "no-store",
           signal: controller.signal,
@@ -156,14 +157,14 @@ export function AuthProvider({ children }) {
           return;
         }
         if (!response.ok) return;
-        const { profile } = await response.json();
+        const profile = await response.json();
         if (controller.signal.aborted || !Array.isArray(profile?.featureAccess)) return;
 
         setSession((current) => {
           if (current?.token !== accessToken) return current;
-          const featureAccess = profile.featureAccess;
+          const featureAccess = profile.featureAccess.filter((feature) => feature.status === true);
           const isReportingManager = parseReportingManager(profile.isReportingManager) ?? current.user.isReportingManager;
-          const team = profile.team?.name ?? "";
+          const team = profile.team?.name ?? profile.team?.teamName ?? current.user.team;
           if (JSON.stringify(featureAccess) === JSON.stringify(current.user.featureAccess) &&
               isReportingManager === current.user.isReportingManager && team === current.user.team) return current;
           return { ...current, user: { ...current.user, featureAccess, isReportingManager, team } };
@@ -185,7 +186,7 @@ export function AuthProvider({ children }) {
       document.removeEventListener("visibilitychange", syncProfile);
       window.removeEventListener("focus", syncProfile);
     };
-  }, [accessToken, employeeSession, serverStatus]);
+  }, [accessToken, employeeSession, employeeId, serverStatus]);
 
   // ---------- Sign in / out ----------
 

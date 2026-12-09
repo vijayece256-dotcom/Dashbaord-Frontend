@@ -44,7 +44,7 @@ export default function PageSkeleton({ variant = "table" }) {
   const isDashboard = variant === "dashboard";
   const isProjects = variant === "projects";
   const isBoard = variant === "board";
-  const isTeam = variant === "team";
+  const isTeam = variant === "employee-details";
   const isUsersTable = variant === "users-table";
   const isTeamList = variant === "team-list";
 

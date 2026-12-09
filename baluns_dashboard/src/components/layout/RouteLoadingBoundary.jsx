@@ -6,7 +6,7 @@ import { MINIMUM_SKELETON_MS } from "../../utils/minimumLoadingTime.js";
 function skeletonVariant(pathname) {
   if (pathname === "/dashboard") return "dashboard";
   if (pathname === "/projects") return "projects";
-  if (pathname === "/team") return "team";
+  if (pathname === "/employee-details") return "employee-details";
   if (pathname.startsWith("/boards/")) return "board";
   return "table";
 }

@@ -5,7 +5,6 @@ import { Search, Check, ChevronDown } from "lucide-react";
 import { useProjects } from "../../context/ProjectsContext.jsx";
 import { useEmployees } from "../../context/EmployeesContext.jsx";
 import { useBoards } from "../../context/BoardsContext.jsx";
-import { generateDummyEmployees } from "../../data/dummyEmployees.js";
 
 import Modal from "../common/Modal.jsx";
 import Input from "../common/Input.jsx";
@@ -122,12 +121,10 @@ export default function CreateTaskModal({
     ];
   }, [currentProjects]);
 
-  // Generate dummy employees
-  const employees = useMemo(() => {
-    return serverBoard
-      ? (loadedEmployees ?? accountEmployees).filter((employee) => employee.isActive !== false)
-      : generateDummyEmployees(boards);
-  }, [loadedEmployees, accountEmployees, boards, serverBoard]);
+  const employees = useMemo(() =>
+    (loadedEmployees ?? accountEmployees).filter((employee) => employee.isActive !== false),
+    [loadedEmployees, accountEmployees]
+  );
 
   // Show employees from the selected board/team
   const availableEmployees = useMemo(() => {

@@ -50,9 +50,6 @@ export default function BoardPage() {
     updateTask,
     moveTask,
     deleteTask,
-    addComment,
-    editComment,
-    deleteComment,
   } = useBoards();
 
   const [showCreate, setShowCreate] = useState(false);
@@ -433,18 +430,6 @@ export default function BoardPage() {
                 : previous);
             }
           }}
-          onAddComment={(comment) =>
-            addComment(board.id, openTask.id, comment)
-          }
-          onDeleteComment={(commentId) => deleteComment(board.id, openTask.id, commentId)}
-          onEditComment={(commentId, text) =>
-            editComment(
-              board.id,
-              openTask.id,
-              commentId,
-              text
-            )
-          }
         />
       )}
     </div>

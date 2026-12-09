@@ -402,7 +402,7 @@ export function EmployeesProvider({ children }) {
     setAccountsError("");
 
     try {
-      const result = await request(EMPLOYEE_ACCOUNTS_PATH);
+      const result = await request(EMPLOYEE_ACCOUNTS_PATH, { cache: "no-store" });
 
       const responseData = result?.data ?? result ?? {};
 
@@ -441,12 +441,12 @@ export function EmployeesProvider({ children }) {
   // ---------------------------------------
 
   const fetchEmployee = useCallback(
-    async (id) => {
+    async (id, signal) => {
       if (!id) {
         throw new Error("Employee ID is required.");
       }
 
-      const result = await request(employeePath(id));
+      const result = await request(employeePath(id), { signal });
 
       const raw =
         result?.data ??

@@ -16,6 +16,10 @@ const personName = (person) => [person?.firstName ?? person?.firstname, person?.
   .filter(Boolean).join(" ");
 const employeeIdOf = (value) => typeof value === "string" ? value.trim() : "";
 
+const projectText = (...values) => values.find((value) =>
+  typeof value === "string" && value.trim() && !/^(null|undefined)$/i.test(value.trim())
+)?.trim() ?? "";
+
 export function normalizeTask(response) {
   const raw = response.task ?? response.data?.task ?? response.data ?? response;
   const dueDate = raw.dueDate?.slice(0, 10) || "";
@@ -27,8 +31,8 @@ export function normalizeTask(response) {
     title: raw.title ?? raw.name,
     description: raw.description,
     projectId: raw.project?.projectId ?? raw.projectId,
-    project: raw.project?.projectName ?? (typeof raw.project === "string" ? raw.project : ""),
-    projectCode: raw.project?.projectCode ?? raw.project?.productCode ?? raw.projectCode ?? "",
+    project: projectText(raw.project?.projectName, raw.projectName, raw.project),
+    projectCode: projectText(raw.project?.projectCode, raw.project?.projectID, raw.project?.productCode, raw.projectCode, raw.projectCde, raw.productCode),
     priority: raw.priority?.toLowerCase(),
     status: Object.keys(statuses).find((key) => statuses[key] === raw.status) ?? "alignednext",
     employeeId: [
